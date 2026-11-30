@@ -178,7 +178,7 @@ def replay_season(db: FootballDB, season: int, gws: list[int] | None = None,
     ).fetchone()[0])  # fmt: skip
     gws = gws or list(range(1, last + 1))
     frame = features.player_gw_frame(db)
-    pm = features.match_frame(db)
+    pm = features.detail_frame(db)
     matches = strength.load_matches(db)
     sim = SimConfig(n=cfg.samples)
 

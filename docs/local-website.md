@@ -17,6 +17,20 @@ never changes a team.
 
 Disk use is about 4 GB (the database and one published copy of it).
 
+## The plan without the website
+
+`FPL Plan.cmd` (next to `Matchplan.cmd` in `scripts/windows/`) does the data update, then runs
+the weekly agent in dry mode and opens `data_cache/plans/gw<N>.md`: the transfers compared across
+free-transfer counts, chips, XI, captain and the next weeks. It needs no Node.js and starts no
+services; it takes 5 to 15 minutes. On any OS:
+
+```bash
+uv run fpl-agent web local --entry 8700026 --plan-only     # --no-chips for a quicker run
+```
+
+Screen reads and corrections stored with `fpl-agent team` (in `data_cache/team/`) are merged, as in
+`fpl-agent plan`.
+
 ## Any OS: one command
 
 ```bash
@@ -28,11 +42,14 @@ Options: `--no-refresh` (skip the data check), `--force-refresh` (download again
 
 ## What each start does
 
-1. **Data.** Asks GitHub for the `data` release asset (public, no sign-in). CI refreshes it every
-   morning (prices, availability, fixtures) and in full every Tuesday after scores lock. If it is
-   newer than the last import, it is downloaded, size-checked, unpacked and imported into a new
-   file, which replaces the old database only once it has an FPL snapshot. Offline, the database
-   you have is used and the window says so.
+1. **Data.** The database lives on your computer and is updated there, from the same public
+   sources the weekly CI job used: FPL (prices, availability, fixtures, and the points and match
+   stats of every finished gameweek), football-data.co.uk, Understat and FotMob. A source that is
+   down is skipped and named in the window; only FPL's own API is required. The first start
+   downloads the football history (back to 2017/18) from the `data` release instead of rebuilding
+   it; after that the release is used only if it is newer than your database. Offline, the
+   database you have is used and the window says so. The update is skipped when the last one was
+   under 3 hours ago.
 2. **Revision.** A new read-only revision is published (with FPL's live bootstrap, fixtures and
    the top-10k ownership sample) when the data changed, when there is none, or when the deadline
    it was captured for has passed. Older revisions are deleted.
@@ -54,7 +71,13 @@ site.
 
 ## Limits
 
-- The data is as fresh as the last CI refresh (daily). Late team news after that is not in it.
+- The data is as fresh as your last start (updated if more than 3 hours old). FPL's availability
+  flags are the only team news in it.
+- **FotMob and Understat are not answering** (since November 2026: FotMob's API returns 401, also
+  from a home connection, and Understat shows a maintenance page). For Premier League matches they
+  do not have, the model uses FPL's own per-match xG, xA and defensive counts, which agree closely
+  with FotMob's where both exist. Players' matches in other leagues and cups stop updating until
+  FotMob answers again.
 - One computer, one person: the store is SQLite and the workers are local processes.
 - Until the pull request is merged the launcher follows its branch; after the merge it falls back
   to `master` automatically.

@@ -21,6 +21,7 @@ import pandas as pd
 from scipy.optimize import minimize
 
 from fpl_agent.db.database import FootballDB
+from fpl_agent.model import features
 from fpl_agent.model.order import canonical
 
 MATCH_COLUMNS = ["match_date", "comp", "tier", "home_id", "away_id", "hg", "ag", "hxg", "axg"]
@@ -57,7 +58,7 @@ def load_matches(db: FootballDB, as_of: date | None = None, comps: tuple[str, ..
     xG is averaged over the sources that have it; goals come from the canonical match row.
     """
     sql = """
-        SELECT m.match_date, m.competition_id AS comp, coalesce(c.tier, 1) AS tier,
+        SELECT m.match_id, m.match_date, m.competition_id AS comp, coalesce(c.tier, 1) AS tier,
                m.home_team_id AS home_id, m.away_team_id AS away_id,
                m.home_goals AS hg, m.away_goals AS ag,
                avg(CASE WHEN t.is_home THEN t.xg_for END ORDER BY t.source, t.xg_for) AS hxg,
@@ -76,8 +77,28 @@ def load_matches(db: FootballDB, as_of: date | None = None, comps: tuple[str, ..
         params += list(comps)
     sql += " GROUP BY ALL ORDER BY m.match_date, comp, home_id, away_id, hg, ag"
     df = db.query(sql, params)
+    df = _fill_fpl_xg(db, df)
     df["match_date"] = pd.to_datetime(df["match_date"]).dt.date
     return df[MATCH_COLUMNS]
+
+
+def _fill_fpl_xg(db: FootballDB, df: pd.DataFrame) -> pd.DataFrame:
+    """xG from FPL's own match data for the matches no other source has xG for (FotMob and
+    Understat can stop answering; FPL's API is the one source the agent always needs)."""
+    missing = df["hxg"].isna() | df["axg"].isna()
+    if not missing.any():
+        return df
+    t = features.fpl_team_xg(db).set_index(["match_id", "team_id"])["team_xg"].to_dict()
+    if not t:
+        return df
+    df = df.copy()
+    hx = [t.get((m, h)) for m, h in zip(df["match_id"], df["home_id"], strict=True)]
+    ax = [t.get((m, a)) for m, a in zip(df["match_id"], df["away_id"], strict=True)]
+    ok = missing & pd.Series([h is not None and a is not None for h, a in zip(hx, ax, strict=True)],
+                             index=df.index)  # fmt: skip
+    df.loc[ok, "hxg"] = [h for h, k in zip(hx, ok, strict=True) if k]
+    df.loc[ok, "axg"] = [a for a, k in zip(ax, ok, strict=True) if k]
+    return df
 
 
 def fit_ratings(

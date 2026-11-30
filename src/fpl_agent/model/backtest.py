@@ -44,7 +44,7 @@ def projection_backtest(
 ) -> pd.DataFrame:
     cfg = cfg or SimConfig(n=800)
     frame = features.player_gw_frame(db)
-    pm_all = features.match_frame(db)
+    pm_all = features.detail_frame(db)
     matches = strength.load_matches(db)
     actual = actual_points(db, season).set_index(["player_id", "gw"])
     rules = rules or Rules.nearest(season)
@@ -63,11 +63,14 @@ def projection_backtest(
             model, fitted_at = minutes.MinutesModel.fit(history), gw
         ratings = strength.fit_ratings(matches, as_of)
         cutoff = pit.deadline(db, season, gw).at
-        proj = project.build_projection(
-            db, season, [gw], as_of=as_of, cfg=cfg, rules=rules, minutes_model=model,
-            ratings=ratings, frame=frame, pm=pm_all, pool_gw=gw, cutoff=cutoff,
-            overlays=overlays_for(gw) if overlays_for else None,
-        )  # fmt: skip
+        try:
+            proj = project.build_projection(
+                db, season, [gw], as_of=as_of, cfg=cfg, rules=rules, minutes_model=model,
+                ratings=ratings, frame=frame, pm=pm_all, pool_gw=gw, cutoff=cutoff,
+                overlays=overlays_for(gw) if overlays_for else None,
+            )  # fmt: skip
+        except project.NoSquadSnapshot:
+            continue  # nothing to score: the database has no squad rows for this gameweek
         f = proj.frame().set_index("player_id")
         hist5 = history.sort_values(["player_id", "season", "gw"]).groupby("player_id").tail(5)
         last5 = hist5.groupby("player_id")["points"].mean()

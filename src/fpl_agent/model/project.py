@@ -70,6 +70,10 @@ class Projection:
 
 
 # ---- inputs from the database ------------------------------------------------------------------
+class NoSquadSnapshot(ValueError):
+    """The database has no FPL squad rows (prices, positions, clubs) for the gameweek."""
+
+
 def current_pool(
     db: FootballDB, season: int, gw: int, as_of: datetime | None = None
 ) -> pd.DataFrame:
@@ -255,6 +259,8 @@ def build_projection(
                 limitations.append("squad rows from an archive backfill stamped after the "
                                    "deadline: prices as at kickoff, availability unknown "
                                    "(everyone assumed available)")  # fmt: skip
+    if pool.empty:
+        raise NoSquadSnapshot(f"no FPL squad snapshot for {season} GW{pool_gw or first}")
     fx = fixtures_for(db, season, gws)
     # the simulation deals its random draws by each side's player order: make it the player id
     pool = canonical(pool[pool["team_id"].isin(set(fx["home"]) | set(fx["away"]))], ["player_id"])
@@ -264,7 +270,7 @@ def build_projection(
     if minutes_model is None:
         minutes_model = minutes.MinutesModel.fit(history)
     if pm is None:
-        pm = features.match_frame(db)
+        pm = features.detail_frame(db)
     pm = pm[pm["date"] < pd.Timestamp(as_of)]
     positions = dict(zip(pool["player_id"], pool["position"], strict=True))
     rates = players.fit_player_rates(

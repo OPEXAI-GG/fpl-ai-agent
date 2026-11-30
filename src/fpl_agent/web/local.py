@@ -33,7 +33,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO = os.environ.get("WEB_DATA_REPO", "OPEXAI-GG/fpl-ai-agent")
@@ -156,8 +156,11 @@ def import_export(export_dir: Path, target: Path, season: int) -> Path:
 
 
 def refresh_data(settings, force: bool = False) -> dict:
-    """Bring the working database up to the latest release. Returns what happened; never raises
-    for a network problem when a database already exists."""
+    """Make sure there is a working database. The `data` release is how a new install gets the
+    football history (back to 2017/18) without rebuilding it, and how it catches up if CI has
+    refreshed it since this computer last did. Once the local database is at least as new as the
+    release, the release is left alone and `update_local` keeps the database current on this
+    computer. Returns what happened; never raises for a network problem when a database exists."""
     data_dir, db_path = Path(settings.data_dir), Path(settings.source_db)
     state = load_state(data_dir)
     try:
@@ -170,10 +173,17 @@ def refresh_data(settings, force: bool = False) -> dict:
             "No football database yet and GitHub could not be reached to download one. "
             "Check your internet connection and run this again."
         ) from exc
-    if db_path.exists() and state.get("asset_tag") == asset.tag and not force:
-        say(f"football data is current (exported {asset.updated_at})")
-        return {"changed": False, "offline": False, "asset_updated_at": asset.updated_at}
-    say(f"downloading new football data (exported {asset.updated_at}, {asset.size / 1e6:.0f} MB)")
+    if db_path.exists() and not force:
+        if state.get("asset_tag") == asset.tag:
+            say(f"football history is current (export of {asset.updated_at})")
+            return {"changed": False, "offline": False, "asset_updated_at": asset.updated_at}
+        local_at = _local_data_at(db_path, settings.season)
+        # the export is uploaded minutes after its own FPL snapshot: within the margin it is the
+        # same data as yours, or older
+        if local_at is not None and local_at + RELEASE_MARGIN >= _iso(asset.updated_at):
+            say(f"your database is newer than the shared export ({asset.updated_at}); keeping it")
+            return {"changed": False, "offline": False, "asset_updated_at": asset.updated_at}
+    say(f"downloading football history (exported {asset.updated_at}, {asset.size / 1e6:.0f} MB)")
     work = db_path.parent / "local_download"
     archive = download(asset, work / ASSET)
     say("unpacking and importing (a minute or two)")
@@ -184,11 +194,34 @@ def refresh_data(settings, force: bool = False) -> dict:
     state["asset_tag"] = asset.tag
     state["imported_at"] = datetime.now(UTC).isoformat()
     save_state(data_dir, state)
-    say("football data updated")
+    say("football history imported")
     return {"changed": True, "offline": False, "asset_updated_at": asset.updated_at}
 
 
-FPL_STALE_HOURS = 12
+def _iso(t: str) -> datetime:
+    d = datetime.fromisoformat(t.replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
+def _local_data_at(db_path: Path, season: int) -> datetime | None:
+    """When this computer's database last took FPL data (its newest FPL snapshot)."""
+    age = fpl_snapshot_age_hours(db_path, season)
+    if age is None:
+        return None
+    return datetime.now(UTC) - timedelta(hours=age)
+
+
+LOCAL_MAX_AGE_HOURS = 3
+RELEASE_MARGIN = timedelta(hours=2)
+# What the weekly CI job used to fetch. Every source but FPL's own API is optional: one that is
+# down or refuses (FotMob has answered 401 since November 2026; Understat shows a maintenance
+# page) is skipped, and the model uses FPL's own per-match data for those matches instead.
+LOCAL_UPDATE = {
+    "points": True,
+    "football_data": ("E0", "E1", "E2"),
+    "understat_leagues": ("EPL", "La_liga", "Serie_A", "Bundesliga", "Ligue_1"),
+    "fotmob_matches": 60,
+}
 
 
 def fpl_snapshot_age_hours(db_path: Path, season: int, now: datetime | None = None) -> float | None:
@@ -207,33 +240,49 @@ def fpl_snapshot_age_hours(db_path: Path, season: int, now: datetime | None = No
     return ((now or datetime.now(UTC)) - t).total_seconds() / 3600
 
 
-def update_fpl_if_stale(settings, max_age_h: float = FPL_STALE_HOURS, update=None) -> bool:
-    """When the release's FPL snapshot is older than `max_age_h` (CI's daily refresh did not
-    run), refresh FPL's public prices, availability and fixtures locally, as the daily CI job
-    does. Runs before any service starts, so nothing else holds the database. Returns whether
-    the database changed; a failure keeps the data you have."""
+def update_local(settings, max_age_h: float = LOCAL_MAX_AGE_HOURS, update=None) -> bool:
+    """Update the database on this computer from the public sources, as the weekly CI job did:
+    FPL (prices, availability, fixtures and the points and match stats of finished gameweeks),
+    football-data.co.uk, Understat and FotMob. Runs before any service starts, so nothing else
+    holds the database. Skipped when the FPL data is under `max_age_h` old. Returns whether the
+    database changed; with no connection it keeps the data you have."""
     age = fpl_snapshot_age_hours(Path(settings.source_db), settings.season)
     if age is not None and age < max_age_h:
+        say(f"football data was updated {age * 60:.0f} min ago")
         return False
-    say(f"FPL data is {age or 0:.0f} h old; refreshing prices, availability and fixtures")
+    say("updating the football database on this computer (FPL, results, match stats)")
     if update is None:
+        from fpl_agent.data import leagues
         from fpl_agent.db.database import FootballDB
         from fpl_agent.pipeline import UpdateOptions, run_update
 
         def update():
             db = FootballDB(settings.source_db)
             try:
-                return run_update(db, UpdateOptions(season=settings.season), alert=False).exit_code
+                opts = UpdateOptions(
+                    season=settings.season, fotmob=tuple(leagues.LEAGUES), **LOCAL_UPDATE
+                )
+                return run_update(db, opts, alert=False)
             finally:
                 db.close()
 
     try:
-        code = update()
+        res = update()
     except Exception as exc:  # noqa: BLE001  (network or source failure: keep what we have)
-        say(f"could not refresh FPL data ({type(exc).__name__}); using the data you have")
+        say(f"could not update the football data ({type(exc).__name__}); using the data you have")
         return False
+    code = getattr(res, "exit_code", res)
+    report = getattr(res, "report", None)
+    if report is not None:
+        ok = [r.name for r in report.results if r.ok]
+        bad = [r for r in report.results if not r.ok]
+        say(f"updated: {len(ok)} sources ok" + (f", {len(bad)} skipped" if bad else ""))
+        down = sorted({r.name.split(":")[0] for r in bad})
+        if down:
+            say(f"  not answering: {', '.join(down)}. The model uses FPL's own match data instead")
     if code not in (0, None):
-        say("the FPL refresh reported problems; check data_cache/web/logs if numbers look off")
+        say("the update reported problems; check data_cache/web/logs if numbers look off")
+        return code != 2  # 2: FPL failed and nothing was written
     return True
 
 
@@ -412,6 +461,8 @@ def run(args) -> int:
     if entry:
         state["entry"] = int(entry)
         save_state(s.data_dir, state)
+    if getattr(args, "plan_only", False):
+        return run_plan_only(s, args, entry)
     page = f"http://localhost:{args.site_port}/" + (f"team/{entry}" if entry else "")
     if _wait_http(f"http://127.0.0.1:{args.site_port}/api/health", 1, []):
         say(f"the website is already running: {page}")
@@ -427,7 +478,7 @@ def run(args) -> int:
     except Exception as exc:  # noqa: BLE001
         say(f"could not prepare the football data: {exc}")
         return 2
-    if not args.no_refresh and update_fpl_if_stale(s):
+    if not args.no_refresh and update_local(s):
         res["changed"] = True
 
     from fpl_agent.web.cli import publish as publish_cmd
@@ -533,6 +584,55 @@ def run(args) -> int:
         _stop(procs)
 
 
+def run_plan_only(s, args, entry) -> int:
+    """`--plan-only`: the database and the model on this computer, without the website. Updates
+    the database, then runs the weekly agent (dry: it never signs in and never changes the team)
+    and writes the plan to data_cache/plans/gw<N>.md, which it opens. No Node.js needed."""
+    if not entry:
+        say("give your FPL team ID once with --entry; it is remembered after that")
+        return 2
+    if not args.no_refresh:
+        say("checking the football data")
+        try:
+            refresh_data(s, force=args.force_refresh)
+        except Exception as exc:  # noqa: BLE001
+            say(f"could not prepare the football data: {exc}")
+            return 2
+        update_local(s)
+    elif not Path(s.source_db).exists():
+        say("there is no football database yet: run once without --no-refresh")
+        return 2
+    from fpl_agent.agent import RunOptions, run_weekly
+    from fpl_agent.config import Settings
+    from fpl_agent.db.database import FootballDB
+
+    settings = Settings.from_env()
+    if settings.is_live:
+        say("AGENT_MODE is live in this window; the local plan runs in dry mode only")
+        os.environ["AGENT_MODE"] = "dry"
+        settings = Settings.from_env()
+    out = Path(s.source_db).parent / "plans"
+    say(f"planning team {entry}: forecasting every player, then the transfers, chips and XI "
+        "(about 5 to 15 minutes)")  # fmt: skip
+    t0 = time.time()
+    db = FootballDB(s.source_db)
+    try:
+        res = run_weekly(db, settings, RunOptions(
+            season=s.season, entry_id=int(entry), force=True, use_chips=not args.no_chips,
+            out_dir=out, notify=False, team_dir=Path(s.source_db).parent / "team",
+        ))  # fmt: skip
+    finally:
+        db.close()
+    print(res.report, flush=True)
+    say(f"finished in {(time.time() - t0) / 60:.1f} min")
+    md = out / f"gw{res.gw}.md" if res.gw else None
+    if md is not None and md.exists():
+        say(f"plan saved: {md.resolve()}")
+        if not args.no_browser:
+            webbrowser.open(md.resolve().as_uri())
+    return res.exit_code
+
+
 def add_arguments(p) -> None:
     p.add_argument("--entry", type=int, help="local: your FPL team ID (remembered)")
     p.add_argument("--workers", type=int, default=1, help="local: plan workers (1-2)")
@@ -540,6 +640,14 @@ def add_arguments(p) -> None:
     p.add_argument("--force-refresh", action="store_true", help="local: re-download the data")
     p.add_argument("--no-browser", action="store_true", help="local: don't open the browser")
     p.add_argument("--site-port", type=int, default=3000, help="local: the website's port")
+    p.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="local: update the database and write this week's plan, without the website",
+    )
+    p.add_argument("--no-chips", action="store_true", help="local --plan-only: skip chip search")
 
 
-__all__ = ["run", "refresh_data", "needs_publish", "prune_revisions", "release_asset"]
+__all__ = [
+    "run", "refresh_data", "update_local", "needs_publish", "prune_revisions", "release_asset",
+]  # fmt: skip

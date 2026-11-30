@@ -169,17 +169,73 @@ def test_jobs_left_by_a_previous_run_are_cleared_before_workers_start(tmp_path):
     assert store.queue_depth() == 0
 
 
-def test_stale_fpl_data_is_refreshed_locally_and_fresh_data_is_left_alone(world, tmp_path):
+def test_stale_data_is_updated_locally_and_fresh_data_is_left_alone(world, tmp_path):
     _, db_path, _, _ = world
     s = WebSettings(data_dir=tmp_path / "web", source_db=db_path, season=SEASON)
     calls = []
-    assert local.update_fpl_if_stale(s, update=lambda: calls.append(1) or 0) is True
+    assert local.update_local(s, update=lambda: calls.append(1) or 0) is True
     assert calls == [1]
     age = local.fpl_snapshot_age_hours(db_path, SEASON)
-    assert local.update_fpl_if_stale(s, max_age_h=age + 1, update=lambda: calls.append(2)) is False
+    assert local.update_local(s, max_age_h=age + 1, update=lambda: calls.append(2)) is False
 
     def broken():
         raise OSError("FPL down")
 
-    assert local.update_fpl_if_stale(s, update=broken) is False  # keeps the data you have
+    assert local.update_local(s, update=broken) is False  # keeps the data you have
     assert calls == [1]
+
+
+def test_the_local_update_fetches_what_the_weekly_job_did_and_reports_skipped_sources(
+    world, tmp_path, monkeypatch, capsys
+):
+    from fpl_agent import pipeline
+    from fpl_agent.health import HealthReport, SourceResult
+
+    _, db_path, _, _ = world
+    work = tmp_path / "work.duckdb"
+    work.write_bytes(db_path.read_bytes())
+    s = WebSettings(data_dir=tmp_path / "web", source_db=work, season=SEASON)
+    seen = {}
+
+    def fake_run_update(db, opts, alert=True):
+        seen["opts"], seen["alert"] = opts, alert
+        report = HealthReport([
+            SourceResult("fpl:bootstrap", True, True),
+            SourceResult("fotmob:ENG1", False, False, error="HTTP 401"),
+            SourceResult("understat:league", False, False, error="response is not JSON"),
+        ])  # fmt: skip
+        return pipeline.UpdateResult(0, report, [])
+
+    monkeypatch.setattr(pipeline, "run_update", fake_run_update)
+    assert local.update_local(s, max_age_h=0) is True
+    opts = seen["opts"]
+    assert opts.points and opts.season == SEASON and "ENG1" in opts.fotmob
+    assert set(opts.football_data) == {"E0", "E1", "E2"} and "EPL" in opts.understat_leagues
+    assert seen["alert"] is False  # a local run never posts to Discord
+    out = capsys.readouterr().out
+    assert "1 sources ok, 2 skipped" in out and "fotmob, understat" in out
+
+    monkeypatch.setattr(
+        pipeline, "run_update", lambda *a, **k: pipeline.UpdateResult(2, HealthReport([]), [])
+    )
+    assert local.update_local(s, max_age_h=0) is False  # FPL failed: nothing was written
+
+
+def test_a_local_database_newer_than_the_release_is_kept(world, tmp_path, monkeypatch):
+    _, db_path, _, _ = world
+    archive = pack(db_path, tmp_path / "football-db.tar.zst")
+    s = settings(tmp_path)
+    monkeypatch.setattr(local, "release_asset", lambda *a, **k: asset_for(archive))
+    local.refresh_data(s)
+    before = s.source_db.stat().st_mtime_ns
+    age = local.fpl_snapshot_age_hours(s.source_db, SEASON)
+    older = (datetime.now(UTC) - timedelta(hours=age + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(local, "release_asset", lambda *a, **k: asset_for(archive, older))
+    assert local.refresh_data(s)["changed"] is False  # this computer has newer data
+    assert s.source_db.stat().st_mtime_ns == before
+    same = (datetime.now(UTC) - timedelta(hours=age - 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(local, "release_asset", lambda *a, **k: asset_for(archive, same))
+    assert local.refresh_data(s)["changed"] is False  # uploaded just after the same snapshot
+    newer = (datetime.now(UTC) - timedelta(hours=age - 3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(local, "release_asset", lambda *a, **k: asset_for(archive, newer))
+    assert local.refresh_data(s)["changed"] is True

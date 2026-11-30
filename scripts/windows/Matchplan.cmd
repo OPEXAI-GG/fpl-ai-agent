@@ -2,15 +2,16 @@
 rem ===========================================================================================
 rem  Matchplan: your FPL planning website, on your own PC. Double-click to start it.
 rem
-rem  Each start it: updates the program, downloads the newest football data if there is any,
-rem  refreshes FPL's public data, builds and starts the site, and opens it on your team.
+rem  Each start it: updates the program, updates the football database on this PC (the first
+rem  start downloads the history), builds and starts the site, and opens it on your team.
+rem  For the plan without the website, use "FPL Plan.cmd" instead.
 rem  Leave the window open while you use the site. Close the window to stop it.
 rem
 rem  It only reads public data. It never signs in to FPL and never changes your team.
 rem  Settings (edit with Notepad if you need to):
 rem ===========================================================================================
 set "ENTRY=8700026"
-set "BRANCH=claude/project-thread-9jksh9"
+set "BRANCH=claude/project-thread-3mqh6z"
 set "REPO=https://github.com/OPEXAI-GG/fpl-ai-agent"
 set "HOME_DIR=%LOCALAPPDATA%\Matchplan"
 set "APP=%HOME_DIR%\fpl-ai-agent"
