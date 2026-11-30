@@ -120,8 +120,8 @@ def build(bootstrap: dict, fixtures: list, out: Path, captured_at: float) -> Pat
         "transfers": [],
     }
     for name, body in files.items():
-        (out / f"{name}.json").write_text(json.dumps(body))
-    (out / "captured_at.txt").write_text(str(captured_at))
+        (out / f"{name}.json").write_text(json.dumps(body), encoding="utf-8")
+    (out / "captured_at.txt").write_text(str(captured_at), encoding="utf-8")
     return out
 
 

@@ -191,7 +191,9 @@ def challengers(svc) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for r in reports:
         r["revision"] = rev.id
-        (out / f"{r['name']}.json").write_text(json.dumps(r, indent=2, default=float))
+        (out / f"{r['name']}.json").write_text(
+            json.dumps(r, indent=2, default=float), encoding="utf-8"
+        )
         print(f"{r['title']}: {r['summary']}")
     return 0
 

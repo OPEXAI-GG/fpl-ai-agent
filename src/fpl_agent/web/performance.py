@@ -192,7 +192,7 @@ def backtests(eval_dir: Path) -> list[dict]:
     out = []
     for p in sorted(Path(eval_dir).glob("*.json")):
         try:
-            d = json.loads(p.read_text())
+            d = json.loads(p.read_text(encoding="utf-8"))
         except ValueError:
             continue
         d["kind"] = "backtest"

@@ -56,7 +56,7 @@ def _state_path(data_dir: Path) -> Path:
 def load_state(data_dir: Path) -> dict:
     p = _state_path(data_dir)
     try:
-        return json.loads(p.read_text())
+        return json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -65,7 +65,7 @@ def save_state(data_dir: Path, state: dict) -> None:
     p = _state_path(data_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2))
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
     os.replace(tmp, p)
 
 
@@ -354,7 +354,7 @@ def build_site(web: Path, data_dir: Path, api_url: str, log: Path) -> None:
     state = load_state(data_dir)
     lock = hashlib.sha256((web / "package-lock.json").read_bytes()).hexdigest()[:16]
     env = {**os.environ, "API_URL": api_url, "NEXT_TELEMETRY_DISABLED": "1"}
-    with open(log, "a") as out:
+    with open(log, "a", encoding="utf-8") as out:
         if state.get("npm_lock") != lock or not (web / "node_modules").exists():
             say("installing website packages (first run or after an update)")
             subprocess.run(
@@ -390,7 +390,7 @@ def _spawn(cmd: list[str], log: Path, cwd: Path, env: dict) -> subprocess.Popen:
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True
-    out = open(log, "a")  # noqa: SIM115  (kept open for the child's lifetime)
+    out = open(log, "a", encoding="utf-8")  # noqa: SIM115  (kept open for the child's lifetime)
     return subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, **kw)
 
 

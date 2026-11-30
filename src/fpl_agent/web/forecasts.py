@@ -91,7 +91,7 @@ def build(rev: Revision, cfg: dict, out_root: Path, progress=None) -> tuple[str,
     key = key_of(cfg)
     final = Path(out_root) / key
     if (final / "manifest.json").exists():
-        return key, final, json.loads((final / "manifest.json").read_text())
+        return key, final, json.loads((final / "manifest.json").read_text(encoding="utf-8"))
     t0 = time.time()
     rules = Rules.nearest(cfg["season"])
     cutoff = pit.utc(cfg["cutoff"])
@@ -149,10 +149,14 @@ def build(rev: Revision, cfg: dict, out_root: Path, progress=None) -> tuple[str,
         )
         mt.to_parquet(tmp / "minutes_table.parquet")
     _player_table(pool, names, teams).to_parquet(tmp / "players.parquet")
-    (tmp / "fixtures.json").write_text(json.dumps({str(k): v for k, v in proj.fixtures.items()}))
-    (tmp / "ownership.json").write_text(json.dumps({"owned": own, "eo": eo}))
-    (tmp / "teams.json").write_text(json.dumps(teams))
-    (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+    (tmp / "fixtures.json").write_text(
+        json.dumps({str(k): v for k, v in proj.fixtures.items()}), encoding="utf-8"
+    )
+    (tmp / "ownership.json").write_text(json.dumps({"owned": own, "eo": eo}), encoding="utf-8")
+    (tmp / "teams.json").write_text(json.dumps(teams), encoding="utf-8")
+    (tmp / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, default=str), encoding="utf-8"
+    )
     if final.exists():
         shutil.rmtree(final)
     tmp.rename(final)
@@ -276,7 +280,7 @@ def load(path: Path) -> Shared:
         if key in _CACHE:
             _CACHE.move_to_end(key)
             return _CACHE[key]
-    manifest = json.loads((path / "manifest.json").read_text())
+    manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     meta = pd.read_parquet(path / "meta.parquet")
     comps = dict(np.load(path / "components.npz"))
     mt = (
@@ -286,7 +290,7 @@ def load(path: Path) -> Shared:
     )
     fixtures = {
         int(k): [tuple(x) for x in v]
-        for k, v in json.loads((path / "fixtures.json").read_text()).items()
+        for k, v in json.loads((path / "fixtures.json").read_text(encoding="utf-8")).items()
     }
     proj = project.Projection(
         run_id=key,
@@ -303,7 +307,7 @@ def load(path: Path) -> Shared:
         minutes_table=mt,
     )
     players = pd.read_parquet(path / "players.parquet")
-    own = json.loads((path / "ownership.json").read_text())
+    own = json.loads((path / "ownership.json").read_text(encoding="utf-8"))
     shared = Shared(
         key,
         proj,

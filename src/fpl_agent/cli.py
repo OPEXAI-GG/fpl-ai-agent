@@ -269,7 +269,11 @@ def team_cmd(args: argparse.Namespace, settings: Settings) -> int:
     if args.action in ("add", "correct"):
         try:
             if args.action == "add":
-                text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+                text = (
+                    sys.stdin.read()
+                    if args.file == "-"
+                    else Path(args.file).read_text(encoding="utf-8")
+                )
                 data = json.loads(text)
             else:
                 data = {"kind": "correction", **_parse_set(args.set or []),
@@ -417,7 +421,7 @@ def send_cmd(args: argparse.Namespace) -> int:
     from fpl_agent import notify
 
     path = Path(args.file)
-    body = path.read_text().strip() if path.is_file() else ""
+    body = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
     message = "\n\n".join(p for p in (args.header, body or args.empty) if p)
     app = os.environ.get("DISCORD_APP_ID", "")
     if args.discord_token and app:
@@ -487,7 +491,7 @@ def retro_cmd(args: argparse.Namespace, settings: Settings) -> int:
     if args.out:
         from pathlib import Path
 
-        Path(args.out).write_text(report + "\n")
+        Path(args.out).write_text(report + "\n", encoding="utf-8")
     return 0
 
 
@@ -548,7 +552,7 @@ def walk_forward_cmd(args: argparse.Namespace) -> int:
     if args.out:
         from pathlib import Path
 
-        Path(args.out).write_text(json.dumps(res, indent=2, default=str))
+        Path(args.out).write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
     return 0 if res.get("available") else 2
 
 

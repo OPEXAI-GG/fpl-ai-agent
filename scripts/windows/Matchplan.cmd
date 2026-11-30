@@ -18,6 +18,7 @@ set "APP=%HOME_DIR%\fpl-ai-agent"
 rem ===========================================================================================
 
 setlocal EnableExtensions
+set "PYTHONUTF8=1"
 title Matchplan
 if not exist "%HOME_DIR%" mkdir "%HOME_DIR%"
 set "PATH=%USERPROFILE%\.local\bin;%ProgramFiles%\nodejs;%ProgramFiles%\Git\cmd;%PATH%"

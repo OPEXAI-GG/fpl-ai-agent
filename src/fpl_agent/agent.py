@@ -582,7 +582,7 @@ def _ownership(db, fpl, season: int, gw: int, pool):
 
 def write_outputs(out: Path, res: RunResult, mode: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    (out / f"gw{res.gw}.md").write_text(res.report + "\n")
+    (out / f"gw{res.gw}.md").write_text(res.report + "\n", encoding="utf-8")
     if res.decision:
         (out / f"gw{res.gw}.json").write_text(json.dumps({
             "mode": mode, "decision": review.decision_payload(res.decision),
@@ -591,7 +591,7 @@ def write_outputs(out: Path, res: RunResult, mode: str) -> None:
             "objective": res.decision.objective, "solve": res.decision.solve,
             "comparison": res.decision.comparison,
             "team": res.team.as_dict() if res.team is not None else None,
-            "ft_scenarios": res.scenarios}, indent=2, default=str))  # fmt: skip
+            "ft_scenarios": res.scenarios}, indent=2, default=str), encoding="utf-8")  # fmt: skip
 
 
 __all__ = ["RunOptions", "RunResult", "run_weekly", "format_report", "write_outputs"]

@@ -47,7 +47,7 @@ class Revision:
 
     def captured(self, name: str):
         p = self.path / f"{name}.json"
-        return json.loads(p.read_text()) if p.exists() else None
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
 def describe(db: FootballDB, season: int) -> dict:
@@ -115,9 +115,9 @@ def publish(
             tmp.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, tmp / DB_NAME)
             if bootstrap is not None:
-                (tmp / "bootstrap.json").write_text(json.dumps(bootstrap))
+                (tmp / "bootstrap.json").write_text(json.dumps(bootstrap), encoding="utf-8")
             if fixtures is not None:
-                (tmp / "fixtures.json").write_text(json.dumps(fixtures))
+                (tmp / "fixtures.json").write_text(json.dumps(fixtures), encoding="utf-8")
             check = FootballDB.read_only(tmp / DB_NAME)
             try:
                 if describe(check, season) != content:
@@ -125,13 +125,13 @@ def publish(
             finally:
                 check.close()
             meta["cutoff"] = pit.utc(datetime.now(UTC)).isoformat()
-            (tmp / "meta.json").write_text(json.dumps(meta, indent=2))
+            (tmp / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
             if final.exists():
                 shutil.rmtree(final)
             tmp.rename(final)
     finally:
         src.close()
-    meta = json.loads((final / "meta.json").read_text())
+    meta = json.loads((final / "meta.json").read_text(encoding="utf-8"))
     store.add_revision(rid, str(final), meta)
     return Revision(rid, final, meta)
 
