@@ -372,3 +372,24 @@ def test_web_cli_status_sample_forecast_publish_and_worker(world, published, mon
     finally:
         world[4].down = False
     assert web_cli.run(ns("worker")) == 0
+
+
+def test_the_local_site_merges_the_owners_typed_moves_only_when_told(world, tmp_path):
+    """The local launcher points WEB_TEAM_DIR at data_cache/team; a hosted site never does."""
+    from datetime import UTC, datetime
+
+    from fpl_agent.team import store
+    from fpl_agent.team.observation import Observation
+
+    svc = world[5]
+    public = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON)
+    store.save(tmp_path, Observation(
+        kind="correction", entry=ENTRY_A, season=SEASON, gameweek=public.gw,
+        observed_at=datetime.now(UTC), bank=27, free_transfers=0, transfers_made=2,
+    ))  # fmt: skip
+    mine = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON, team_dir=tmp_path)
+    assert mine.team.bank.value == 27 and mine.team.free_transfers.value == 0
+    assert public.team.bank.value != 27
+    assert planning.fingerprint(mine.team) != planning.fingerprint(public.team)  # a new plan
+    other = planning.load_state(svc.gateway, ENTRY_B, svc.rules, SEASON, team_dir=tmp_path)
+    assert other.team.bank.value != 27  # another entry is untouched

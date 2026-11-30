@@ -455,6 +455,8 @@ def run(args) -> int:
     os.chdir(root)
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request floods the window
     os.environ.setdefault("WEB_PLAN_BUDGET_S", "2400")  # one manager's machine: let plans finish
+    # one owner's computer: the site merges their stored reads and typed moves (data_cache/team)
+    os.environ.setdefault("WEB_TEAM_DIR", str(root / "data_cache" / "team"))
     s = WebSettings.from_env()
     logs = s.data_dir / "logs"
     logs.mkdir(parents=True, exist_ok=True)

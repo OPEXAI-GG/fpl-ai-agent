@@ -25,6 +25,9 @@ class WebSettings:
     lookups_per_session_minute: int = 20
     plan_budget_s: float = 900.0
     allow_admin: bool = False  # /api/admin/* (refresh, forecast) only when explicitly enabled
+    # Stored screen reads and typed moves (`fpl-agent team`, `--moves`) to merge into the public
+    # squad. Only the local, single-owner launcher sets it: a hosted site never reads them.
+    team_dir: Path | None = None
 
     @property
     def store_path(self) -> Path:
@@ -57,6 +60,7 @@ class WebSettings:
             lookups_per_session_minute=_int("WEB_LOOKUPS_PER_MINUTE", d.lookups_per_session_minute),
             plan_budget_s=float(_int("WEB_PLAN_BUDGET_S", int(d.plan_budget_s))),
             allow_admin=os.environ.get("WEB_ALLOW_ADMIN", "").strip().lower() == "true",
+            team_dir=Path(t) if (t := os.environ.get("WEB_TEAM_DIR", "").strip()) else None,
         )
 
 
