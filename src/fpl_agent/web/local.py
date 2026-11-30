@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import http.cookiejar
 import json
+import logging
 import os
 import shutil
 import signal
@@ -452,6 +453,7 @@ def run(args) -> int:
 
     root = Path(__file__).resolve().parents[3]
     os.chdir(root)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request floods the window
     os.environ.setdefault("WEB_PLAN_BUDGET_S", "2400")  # one manager's machine: let plans finish
     s = WebSettings.from_env()
     logs = s.data_dir / "logs"
