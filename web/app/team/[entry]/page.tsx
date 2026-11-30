@@ -25,6 +25,7 @@ function toPitch(p: SquadPlayer): PitchPlayer {
     secondary: p.next ? "xP next GW" : undefined,
     flag: flagOf(p.status, p.chance),
     flagText: p.news,
+    highlight: p.new ? "in" : null,
   };
 }
 
@@ -190,8 +191,8 @@ export default function TeamOverview() {
           <Pitch
             xi={starters.map(toPitch)}
             bench={bench.map(toPitch)}
-            label={`GW${d.gameweek.squad_gameweek} deadline lineup`}
-            caption="This is the lineup you set at the last deadline. Transfers made since are not public until the next deadline."
+            label={d.squad_caption ? `Your GW${d.gameweek.next} squad` : `GW${d.gameweek.squad_gameweek} deadline lineup`}
+            caption={d.squad_caption ?? "This is the lineup you set at the last deadline. Transfers made since are not public until the next deadline."}
           />
         </section>
 

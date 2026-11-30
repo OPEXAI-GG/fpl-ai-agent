@@ -100,6 +100,34 @@ def _forecast_xp(shared: Shared | None, gw: int) -> dict[int, dict]:
     return out
 
 
+def _current_picks(state: PublicState, els: dict) -> tuple[list[dict], dict[int, int]]:
+    """The deadline picks with this gameweek's saved transfers applied (from a screenshot read or
+    typed moves), each player in taking the slot of the one he replaced in the same position.
+    Returns the picks and {out: in}; with nothing saved, the public picks unchanged."""
+    picks = state.picks.get("picks") or []
+    now = state.team.squad.value
+    old = [p["element"] for p in picks]
+    if not now or len(now) != len(old) or set(now) == set(old):
+        return picks, {}
+    out = [e for e in old if e not in now]
+    inn = [e for e in now if e not in old]
+    swaps: dict[int, int] = {}
+    for o in out:
+        pos = els.get(o, {}).get("element_type")
+        i = next((x for x in inn if els.get(x, {}).get("element_type") == pos), None)
+        if i is None:
+            return picks, {}
+        inn.remove(i)
+        swaps[o] = i
+    new = [
+        {**p, "element": swaps[p["element"]], "is_captain": False, "is_vice_captain": False}
+        if p["element"] in swaps
+        else p
+        for p in picks
+    ]
+    return new, swaps
+
+
 def dashboard(state: PublicState, fixtures: list[dict], shared: Shared | None) -> dict[str, Any]:
     boot, gw = state.bootstrap, state.gw
     teams, els = _teams(boot), _el(boot)
@@ -107,7 +135,7 @@ def dashboard(state: PublicState, fixtures: list[dict], shared: Shared | None) -
     fx_gws = list(range(gw, min(gw + 5, 39)))
     by_team = _fixtures_by_team(fixtures, fx_gws)
     xp = _forecast_xp(shared, gw)
-    picks = state.picks.get("picks") or []
+    picks, swaps = _current_picks(state, els)
     squad = []
     for p in sorted(picks, key=lambda x: x.get("position", 0)):
         e = els.get(p["element"], {})
@@ -148,6 +176,7 @@ def dashboard(state: PublicState, fixtures: list[dict], shared: Shared | None) -
                 "total_points": e.get("total_points"),
                 "next": xp.get(p["element"]),
                 "fixtures": up,
+                "new": p["element"] in swaps.values(),
             }
         )
     hist = state.history
@@ -177,7 +206,21 @@ def dashboard(state: PublicState, fixtures: list[dict], shared: Shared | None) -
         },
         "facts": team_facts(state),
         "squad": squad,
-        "squad_label": f"Latest confirmed public squad: the GW{picks_gw} deadline squad",
+        "squad_label": (
+            f"Your squad now: the GW{picks_gw} deadline squad with the GW{gw} transfers you saved ("
+            + ", ".join(
+                f"{els.get(o, {}).get('web_name', o)} → {els.get(i, {}).get('web_name', i)}"
+                for o, i in swaps.items()
+            )
+            + ")"
+            if swaps
+            else f"Latest confirmed public squad: the GW{picks_gw} deadline squad"
+        ),
+        "squad_caption": (
+            "Each new player takes the place of the one he replaced in your last deadline lineup."
+            if swaps
+            else None
+        ),
         "active_chip": state.picks.get("active_chip"),
         "rank_history": rank_history,
         "chips_used": hist.get("chips", []),
