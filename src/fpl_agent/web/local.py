@@ -631,8 +631,22 @@ def run_plan_only(s, args, entry) -> int:
     if md is not None and md.exists():
         say(f"plan saved: {md.resolve()}")
         if not args.no_browser:
-            webbrowser.open(md.resolve().as_uri())
+            show_text(md.resolve())
     return res.exit_code
+
+
+def show_text(path: Path) -> None:
+    """Open the plan for reading: Notepad on Windows (the default app for .md files there can be
+    an IDE, which also writes its own log into this window), the browser elsewhere."""
+    if os.name == "nt":
+        subprocess.Popen(  # noqa: S603
+            ["notepad.exe", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+        )
+    else:
+        webbrowser.open(path.as_uri())
 
 
 def add_arguments(p) -> None:

@@ -239,3 +239,18 @@ def test_a_local_database_newer_than_the_release_is_kept(world, tmp_path, monkey
     newer = (datetime.now(UTC) - timedelta(hours=age - 3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     monkeypatch.setattr(local, "release_asset", lambda *a, **k: asset_for(archive, newer))
     assert local.refresh_data(s)["changed"] is True
+
+
+def test_the_plan_opens_in_notepad_on_windows_and_the_browser_elsewhere(tmp_path, monkeypatch):
+    md = tmp_path / "gw13.md"
+    md.write_text("plan", encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(local.subprocess, "Popen", lambda cmd, **kw: seen.append((cmd, kw)))
+    monkeypatch.setattr(local.webbrowser, "open", lambda url: seen.append(url))
+    monkeypatch.setattr(local.os, "name", "nt")
+    local.show_text(md)
+    monkeypatch.setattr(local.os, "name", "posix")
+    local.show_text(md)
+    (cmd, kw), url = seen
+    assert cmd == ["notepad.exe", str(md)] and kw["stdout"] is local.subprocess.DEVNULL
+    assert url == md.as_uri()
