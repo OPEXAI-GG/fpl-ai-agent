@@ -28,6 +28,14 @@ services; it takes 5 to 15 minutes. On any OS:
 uv run fpl-agent web local --entry 8700026 --plan-only     # --no-chips for a quicker run
 ```
 
+**Transfers you already saved this gameweek.** FPL shows them publicly only after the deadline, so
+the launcher asks for them first: type every move made this gameweek as `Konsa > Hill, Palmer >
+Wirtz` (add the club for a shared name, `Hill (BOU)`), then optionally the free transfers left and
+the bank; left empty, both are worked out from the public data and labelled estimated. Press
+Enter when there are none. The moves are stored as a correction in `data_cache/team/` and kept for
+the rest of the gameweek, so later runs need nothing typed again. Same on any OS:
+`--moves "Konsa > Hill, Palmer > Wirtz" --free-transfers 0 --bank 2.7`.
+
 Screen reads and corrections stored with `fpl-agent team` (in `data_cache/team/`) are merged, as in
 `fpl-agent plan`.
 

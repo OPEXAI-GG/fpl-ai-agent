@@ -608,6 +608,25 @@ def run_plan_only(s, args, entry) -> int:
     from fpl_agent.config import Settings
     from fpl_agent.db.database import FootballDB
 
+    team_dir = Path(s.source_db).parent / "team"
+    # the Windows launcher asks for these and passes them in the environment: a typed '>' would
+    # be a redirection on a cmd.exe command line
+    moves = getattr(args, "moves", None) or os.environ.get("FPL_MOVES", "").strip()
+    bank = getattr(args, "bank", None) or os.environ.get("FPL_BANK", "").strip() or None
+    ftl = getattr(args, "free_transfers", None)
+    typed = os.environ.get("FPL_FREE_TRANSFERS", "").strip()
+    if ftl is None and typed:
+        if not typed.isdigit():
+            say(f"free transfers must be a number, got {typed!r}")
+            return 2
+        ftl = int(typed)
+    if moves:
+        try:
+            save_moves(int(entry), moves, team_dir, s.season, bank, ftl)
+        except Exception as exc:  # noqa: BLE001  (a typo or FPL down: say so, plan nothing)
+            say(f"could not use those moves: {exc}")
+            return 2
+
     settings = Settings.from_env()
     if settings.is_live:
         say("AGENT_MODE is live in this window; the local plan runs in dry mode only")
@@ -621,7 +640,7 @@ def run_plan_only(s, args, entry) -> int:
     try:
         res = run_weekly(db, settings, RunOptions(
             season=s.season, entry_id=int(entry), force=True, use_chips=not args.no_chips,
-            out_dir=out, notify=False, team_dir=Path(s.source_db).parent / "team",
+            out_dir=out, notify=False, team_dir=team_dir,
         ))  # fmt: skip
     finally:
         db.close()
@@ -633,6 +652,43 @@ def run_plan_only(s, args, entry) -> int:
         if not args.no_browser:
             show_text(md.resolve())
     return res.exit_code
+
+
+def save_moves(entry, text, team_dir, season, bank=None, free_transfers=None, fpl=None):
+    """Store the transfers already saved this gameweek (typed as 'out > in, ...') as a correction
+    the planner merges, and say what the squad is now."""
+    from fpl_agent.data.calendar import next_event
+    from fpl_agent.data.fpl_client import FPLClient
+    from fpl_agent.data.schemas import Bootstrap
+    from fpl_agent.rules import Rules
+    from fpl_agent.team import public_view, store
+    from fpl_agent.team.moves import moves_observation, parse_moves
+    from fpl_agent.team.observation import resolve, tenths
+
+    fpl = fpl or FPLClient()
+    raw = fpl.bootstrap_raw()
+    ev = next_event(Bootstrap.model_validate(raw))
+    if ev is None:
+        raise ValueError("FPL shows no upcoming gameweek")
+    now = datetime.now(UTC)
+    rules = Rules.nearest(season)
+    picks = fpl.entry_picks_raw(entry, ev.id - 1) if ev.id > 1 else {"picks": []}
+    pv = public_view(entry, ev.id, picks, fpl.entry_transfers_raw(entry),
+                     fpl.entry_history_raw(entry), raw, rules, now)  # fmt: skip
+    obs = moves_observation(
+        pv, raw, parse_moves(text), now, season,
+        free_transfers=None if free_transfers is None else int(free_transfers),
+        bank=None if bank in (None, "") else tenths(str(bank)),
+    )  # fmt: skip
+    r = resolve(obs, raw, fpl.fixtures_raw())
+    if r.errors or r.problems:
+        raise ValueError("; ".join([*r.errors, *r.problems]))
+    store.save(team_dir, obs)
+    say(f"GW{ev.id} moves saved: {text.strip()}; bank £{obs.bank / 10:.1f}m, "
+        f"{obs.free_transfers} free transfer(s) left" + (
+            " (bank and free transfers estimated: add --bank and --free-transfers to set them)"
+            if "estimated" in obs.note else ""))  # fmt: skip
+    return obs
 
 
 def show_text(path: Path) -> None:
@@ -662,6 +718,10 @@ def add_arguments(p) -> None:
         help="local: update the database and write this week's plan, without the website",
     )
     p.add_argument("--no-chips", action="store_true", help="local --plan-only: skip chip search")
+    p.add_argument("--moves", help="local --plan-only: transfers already saved this gameweek, "
+                   "e.g. 'Konsa > Hill, Palmer > Wirtz'")  # fmt: skip
+    p.add_argument("--bank", help="local --moves: money in the bank after them, e.g. 2.7")
+    p.add_argument("--free-transfers", type=int, help="local --moves: free transfers left")
 
 
 __all__ = [

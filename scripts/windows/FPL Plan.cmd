@@ -48,6 +48,19 @@ if not exist "%APP%\.git" (
   popd
 )
 
+rem ---- transfers already saved this gameweek (FPL shows them only after the deadline) -------
+echo.
+echo  Transfers you have already saved for this gameweek? FPL only shows them after the deadline.
+echo  Type ALL of this week's moves like:  Konsa ^> Hill, Palmer ^> Wirtz
+echo  or just press Enter if you made none (or already entered them earlier this week).
+set "FPL_MOVES="
+set "FPL_FREE_TRANSFERS="
+set "FPL_BANK="
+set /p "FPL_MOVES=  Moves: "
+if defined FPL_MOVES set /p "FPL_FREE_TRANSFERS=  Free transfers left now (Enter to estimate): "
+if defined FPL_MOVES set /p "FPL_BANK=  Money in the bank now, e.g. 2.7 (Enter to work it out): "
+echo.
+
 rem ---- run -----------------------------------------------------------------------------------
 cd /d "%APP%"
 uv run --frozen fpl-agent web local --entry %ENTRY% --plan-only

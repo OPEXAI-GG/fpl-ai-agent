@@ -254,3 +254,30 @@ def test_the_plan_opens_in_notepad_on_windows_and_the_browser_elsewhere(tmp_path
     (cmd, kw), url = seen
     assert cmd == ["notepad.exe", str(md)] and kw["stdout"] is local.subprocess.DEVNULL
     assert url == md.as_uri()
+
+
+def test_plan_only_takes_typed_moves_from_the_launcher(tmp_path, monkeypatch):
+    """FPL Plan.cmd passes the moves in the environment (a typed '>' would redirect in cmd)."""
+    seen = {}
+    monkeypatch.setattr(local, "refresh_data", lambda *a, **k: {"changed": False})
+    monkeypatch.setattr(local, "update_local", lambda *a, **k: False)
+
+    def fake_save(entry, text, team_dir, season, bank=None, ftl=None):
+        seen.update(entry=entry, text=text, bank=bank, ftl=ftl, dir=team_dir)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(local, "save_moves", fake_save)
+    monkeypatch.setenv("FPL_MOVES", "Konsa > Hill, Palmer > Wirtz")
+    monkeypatch.setenv("FPL_FREE_TRANSFERS", "0")
+    monkeypatch.setenv("FPL_BANK", "2.7")
+    s = settings(tmp_path)
+
+    class A:
+        no_refresh = force_refresh = no_chips = no_browser = False
+        moves = bank = free_transfers = None
+
+    assert local.run_plan_only(s, A(), 8700026) == 2  # stopped: nothing planned on a bad move
+    assert seen == {"entry": 8700026, "text": "Konsa > Hill, Palmer > Wirtz", "bank": "2.7",
+                    "ftl": 0, "dir": s.source_db.parent / "team"}  # fmt: skip
+    monkeypatch.setenv("FPL_FREE_TRANSFERS", "two")
+    assert local.run_plan_only(s, A(), 8700026) == 2
