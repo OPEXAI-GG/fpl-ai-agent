@@ -215,6 +215,28 @@ Brier and log loss). Points-level comparisons need `backtest`.
 * Limits: one season, one tuning/test split, minutes only (no points-level result), domestic
   cups missing, archive squad rows from the previous gameweek. The feature stays in shadow.
 
+## Model repairs from #59 (measured before and after)
+
+- Simulated lineups are legal: at most 10 starting outfielders and 5 substitutes.
+- The captain hands over to the vice on minutes only. A card without minutes still counts as
+  taking part for automatic substitutions, and card-only rows are scored.
+- The backtest compares the simulator with each baseline on the rows both predicted
+  (`backtest.paired_comparison`). A baseline that skips hard rows can no longer look better.
+- A break-even hand-transfer week teaches nothing.
+
+Real 2025/26 data, GW16–30, 400 samples, identical 11,996 player rows:
+
+| | Before | After |
+|---|---|---|
+| MAE | 0.9484 | 0.9263 |
+| RMSE | 1.8756 | 1.8749 |
+| Mean forecast (actual 1.135) | 1.116 | 1.079 |
+
+MAE fell by 0.022 ± 0.001 per gameweek (15 gameweeks), RMSE did not change, and the forecasts
+moved slightly lower, so under-prediction grew a little. This is a historical backtest of one
+season, not a forward result. The simulator still beats both baselines at every position on
+common rows.
+
 ## Minutes challenger: strictly forward test
 
 `model/challengers.py` holds a gradient-boosted minutes model (P(start), P(60+), P(cameo)) that

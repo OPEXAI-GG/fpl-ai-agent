@@ -73,6 +73,19 @@ workflow input keeps the run dry and suppresses publishing/notifications as impl
 - A forecast records its cutoff, version, configuration, and eligible comparison runs.
 - Finality requires finished and checked FPL event status plus stored points. An older export
   without event status needs a successful data refresh before evaluation or learning can proceed.
+- Every export carries a `manifest.json` (rows, columns and SHA-256 per table).
+  `fpl-agent verify-export DIR [--complete]` checks it. `data_publish.sh` publishes only a
+  complete, verified export: it uploads a dated copy first, confirms it, and only then replaces
+  `football-db.tar.zst`. `data_restore.sh` checks the archive's members before unpacking, and
+  falls back to the newest dated copy when the rolling asset is missing or older.
+  `DATA_ASSET=football-db-<stamp>.tar.zst` restores an earlier database.
+- Import verifies the manifest on a private copy and loads in one transaction. Importing the
+  same export twice adds nothing. A legacy export without a manifest still loads.
+- Automatic repairs and quarantines are off by default. When one is needed, `db-update` stops
+  with exit 3 and changes nothing; `--repairs` applies them, journalled.
+  `fpl-agent repair-undo [ID]` lists the journal or reverses one repair exactly.
+- Each official FPL deadline is stored as it is observed (`fpl_deadlines`, versioned), so a
+  later gameweek can show what was known when.
 - Learning retains the current state when evidence is missing or insufficient. Use
   `learn --history` and `learn --rollback` for inspection and recovery.
 
