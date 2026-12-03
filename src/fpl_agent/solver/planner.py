@@ -91,6 +91,9 @@ class PlanInput:
     first_transfers: int | None = None
     # players that may not start in the first week (the availability policy of the rails)
     no_start: frozenset[int] = frozenset()
+    # moves the manager wants priced ("check my move"): bought / sold in the first week
+    forced_in: frozenset[int] = frozenset()
+    forced_out: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -155,9 +158,12 @@ def solve_plan(pi: PlanInput, cfg: PlannerConfig | None = None) -> Plan:
             m.var(("s", i, t))
             m.var(("x", i, t), ub=0.0 if t == 0 and i in pi.no_start else 1.0)
             m.var(("c", i, t))
-            m.var(("in", i, t), ub=0.0 if frozen else 1.0)
+            forced_in = t == 0 and i in pi.forced_in
+            forced_out = t == 0 and i in pi.forced_out
+            m.var(("in", i, t), lb=1.0 if forced_in else 0.0, ub=0.0 if frozen else 1.0)
             locked = (t == 0 and i in pi.locked) or i in pi.kept
-            m.var(("out", i, t), ub=0.0 if frozen or locked else 1.0)
+            m.var(("out", i, t), lb=1.0 if forced_out else 0.0,
+                  ub=0.0 if frozen or locked else 1.0)  # fmt: skip
         for i in outfield:
             for k in range(3):
                 m.var(("b", i, t, k))

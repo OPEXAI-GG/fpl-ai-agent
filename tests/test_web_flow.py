@@ -430,3 +430,36 @@ def test_the_team_page_shows_saved_transfers_in_the_squad(world, tmp_path):
     assert now[first["slot"]]["fpl_id"] == inn["id"] and now[first["slot"]]["new"]
     assert sum(p["new"] for p in d["squad"]) == 1
     assert inn["web_name"] in d["squad_label"] and d["squad_caption"]
+
+
+def test_check_my_move_prices_a_typed_move_against_rolling_and_the_plan(app, planned, world):
+    boot = world[2]
+    c = planned[0]
+    squad = set(squad_of(boot))
+    els = {e["id"]: e for e in boot["elements"]}
+    out = els[sorted(squad)[6]]
+    cand = sorted((e for e in boot["elements"] if e["element_type"] == out["element_type"]
+                   and e["id"] not in squad and e["now_cost"] <= out["now_cost"] + 15),
+                  key=lambda e: e["now_cost"])  # fmt: skip
+    teams = {}
+    for p in squad:
+        teams[els[p]["team"]] = teams.get(els[p]["team"], 0) + 1
+    inn = next(e for e in cand if teams.get(e["team"], 0) < 3 or e["team"] == out["team"])
+    r = c.post(f"/api/entries/{ENTRY_A}/check",
+               json={"moves": f"{out['web_name']} > {inn['web_name']}"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["moves"][0]["out"]["id"] == out["id"] and d["moves"][0]["in"]["id"] == inn["id"]
+    assert {"mean", "p10", "p90", "win"} <= set(d["vs_roll"]) and d["verdict"]
+    assert d["worlds"] > 0 and d["forecast"]["key"]
+    bad = c.post(f"/api/entries/{ENTRY_A}/check", json={"moves": "Nobody > Someone"})
+    assert bad.status_code == 400 and bad.json()["detail"]["code"] == "invalid_moves"
+    worse = c.post(f"/api/entries/{ENTRY_A}/check", json={"moves": "no arrow here"})
+    assert worse.status_code == 400
+
+
+def test_alerts_need_two_observations_in_the_published_data(app, planned):
+    c = planned[0]
+    r = c.get(f"/api/entries/{ENTRY_A}/alerts")
+    assert r.status_code == 200, r.text
+    assert r.json()["available"] is False and r.json()["alerts"] == []
