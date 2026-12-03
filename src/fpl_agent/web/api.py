@@ -61,6 +61,7 @@ class CheckBody(BaseModel):
 class PrefsBody(BaseModel):
     strategy: str | None = None
     target_rank: int | None = None
+    league_id: int | None = Field(default=None, ge=0, le=10**9)
     timezone: str | None = Field(default=None, max_length=64)
 
 
@@ -180,12 +181,16 @@ def create_app(settings: WebSettings | None = None, gateway: Gateway | None = No
         prefs: dict[str, Any] = {}
         if body.strategy is not None:
             if body.strategy not in planning.STRATEGIES:
-                raise _err(400, "invalid_strategy", "Choose points, balanced or rank.")
+                raise _err(400, "invalid_strategy", "Choose points, balanced, rank or league.")
             prefs["strategy"] = body.strategy
         if body.target_rank is not None:
             if body.target_rank not in planning.TARGETS:
                 raise _err(400, "invalid_target", "Choose a target of 10k, 100k or 1M.")
             prefs["target_rank"] = body.target_rank
+        if body.league_id is not None:
+            prefs["league_id"] = body.league_id or None  # 0 clears it
+        if body.strategy == "league" and not (body.league_id or s["prefs"].get("league_id")):
+            raise _err(400, "invalid_league", "Enter your mini-league's ID first.")
         if body.timezone is not None:
             try:
                 ZoneInfo(body.timezone)

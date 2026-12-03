@@ -41,7 +41,7 @@ from fpl_agent.team.report import action_key
 from fpl_agent.web.forecasts import Shared
 from fpl_agent.web.provider import Fetched, Gateway, ProviderUnavailable
 
-PLAN_VERSION = "web-plan-1"
+PLAN_VERSION = "web-plan-2"
 STRATEGIES = {
     "points": {
         "label": "Points-focused",
@@ -62,6 +62,14 @@ STRATEGIES = {
         "effect": "Keeps the balanced squad rules, but while you are behind the target the "
         "captain is the least-captained option within a small expected-points margin of the "
         "best. Ahead of the target it plays like balanced.",
+    },
+    "league": {
+        "label": "Mini-league",
+        "summary": "Plays against the rivals in one of your classic leagues, not the whole game.",
+        "effect": "Ownership and effective ownership come from your league rivals' squads "
+        "instead of the top 10k: players they all own are protected, and while you are behind "
+        "the leader the captain is the least-captained option among them within a small "
+        "expected-points margin of the best.",
     },
 }
 TARGETS = (10_000, 100_000, 1_000_000)
@@ -164,7 +172,11 @@ def prefs_of(prefs: dict | None) -> dict:
     target = int(p.get("target_rank") or DEFAULT_TARGET)
     if target not in TARGETS:
         target = DEFAULT_TARGET
-    return {"strategy": strategy, "target_rank": target}
+    league = p.get("league_id")
+    league = int(league) if isinstance(league, int | str) and str(league).isdigit() else None
+    if strategy == "league" and not league:
+        strategy = DEFAULT_STRATEGY  # no league chosen yet
+    return {"strategy": strategy, "target_rank": target, "league_id": league}
 
 
 def plan_key(forecast_key: str, team_fp: str, prefs: dict) -> str:
@@ -176,6 +188,7 @@ def plan_key(forecast_key: str, team_fp: str, prefs: dict) -> str:
             team_fp,
             p["strategy"],
             p["target_rank"] if p["strategy"] == "rank" else None,
+            p["league_id"] if p["strategy"] == "league" else None,
         ]
     )
     return "plan-" + hashlib.sha256(blob.encode()).hexdigest()[:20]
@@ -193,13 +206,46 @@ def _chase(gw: Gateway, history: dict, next_gw: int, target: int):
         return None, f"rank target could not be read ({type(exc).__name__}): planned as balanced"
 
 
-def strategy_inputs(shared: Shared, gw_id: int, prefs: dict, gateway: Gateway, history: dict):
+def league_inputs(shared: Shared, gw_id: int, league_id: int, entry_id: int, gateway: Gateway):
+    """(ownership %, eo fraction, LeagueChase or None, LeagueField) for a mini-league, in
+    canonical ids. Raises LeagueUnavailable with a readable message."""
+    from fpl_agent.data import league as league_mod
+
+    prev = max(gw_id - 1, 1)
+    lf = league_mod.league_field(
+        lambda lid, page: gateway.league_page(lid, page).body,
+        lambda entry, g: gateway.picks(entry, g, final=True).body,
+        league_id, prev, entry_id,
+    )  # fmt: skip
+    pool = shared.pool.dropna(subset=["fpl_id", "player_id"])
+    to_can = dict(zip(pool["fpl_id"].astype(int), pool["player_id"].astype(int), strict=True))
+    own = {to_can[f]: v for f, v in lf.owned.items() if f in to_can}
+    eo = {to_can[f]: v for f, v in lf.eo.items() if f in to_can}
+    return own, eo, lf.chase(gw_id), lf
+
+
+def strategy_inputs(shared: Shared, gw_id: int, prefs: dict, gateway: Gateway, history: dict,
+                    entry_id: int | None = None):  # fmt: skip
     """(ownership, eo, PlannerConfig, chase, notes) for the strategy. The forecast is the same
     for every strategy; only the treatment of other managers' ownership changes."""
     p = prefs_of(prefs)
     notes: list[str] = []
     if p["strategy"] == "points":
         return {}, {}, PlannerConfig(risk_lambda=0.0), None, notes
+    if p["strategy"] == "league" and entry_id:
+        from fpl_agent.data.league import LeagueUnavailable
+
+        try:
+            own, eo, chase, lf = league_inputs(shared, gw_id, p["league_id"], entry_id, gateway)
+        except (LeagueUnavailable, ProviderUnavailable, Exception) as exc:  # noqa: BLE001
+            msg = str(exc) if isinstance(exc, LeagueUnavailable) else type(exc).__name__
+            notes.append(f"mini-league could not be read ({msg}): planned as balanced")
+        else:
+            notes.append(f"mini-league {lf.name or lf.league_id}: ownership from "
+                         f"{lf.rivals} rivals' squads at the last deadline")  # fmt: skip
+            if chase is not None:
+                notes.append(chase.note())
+            return own, eo, PlannerConfig(risk_lambda=rank_risk(gw_id)), chase, notes
     eo = shared.eo
     cfg = PlannerConfig(risk_lambda=rank_risk(gw_id) if eo else 0.0)
     if not eo:
@@ -281,7 +327,7 @@ def run(
     if not state.team.usable:
         raise PlanUnavailable("The public data does not give a usable squad for this team.")
     t0 = time.time()
-    inputs = strategy_inputs(shared, state.gw, prefs, gateway, state.history)
+    inputs = strategy_inputs(shared, state.gw, prefs, gateway, state.history, state.entry_id)
     fts = state.team.ft_scenarios()
     chips_possible = bool(
         to_state(state.team, state.bootstrap, rules, fts[0]).chips_available(rules)

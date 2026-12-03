@@ -463,3 +463,14 @@ def test_alerts_need_two_observations_in_the_published_data(app, planned):
     r = c.get(f"/api/entries/{ENTRY_A}/alerts")
     assert r.status_code == 200, r.text
     assert r.json()["available"] is False and r.json()["alerts"] == []
+
+
+def test_the_league_strategy_needs_a_league_id(app, published):
+    c = client(app)
+    r = c.patch("/api/session", json={"strategy": "league"})
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_league"
+    ok = c.patch("/api/session", json={"strategy": "league", "league_id": 4321})
+    assert ok.status_code == 200 and ok.json()["prefs"]["league_id"] == 4321
+    assert ok.json()["prefs"]["strategy"] == "league"
+    cleared = c.patch("/api/session", json={"league_id": 0}).json()
+    assert cleared["prefs"]["strategy"] == "balanced" and cleared["prefs"]["league_id"] is None
