@@ -24,7 +24,6 @@ from fpl_agent.solver.rank_target import LAST_GW, Chase
 log = logging.getLogger(__name__)
 
 MAX_RIVALS = 50  # rivals read per league (the top of the standings); keeps FPL calls bounded
-PAGE_SIZE = 50
 
 
 class LeagueUnavailable(RuntimeError):
