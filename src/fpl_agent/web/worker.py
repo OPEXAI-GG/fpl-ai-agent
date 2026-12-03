@@ -57,7 +57,11 @@ def run_plan(svc: Service, job: Job) -> dict | None:
         return None
     gateway = svc.gateway_for(entry)
     state = planning.load_state(
-        gateway, int(entry) if entry != SAMPLE else 0, svc.rules, svc.settings.season
+        gateway,
+        int(entry) if entry != SAMPLE else 0,
+        svc.rules,
+        svc.settings.season,
+        team_dir=None if entry == SAMPLE else svc.settings.team_dir,
     )
     if entry == SAMPLE:
         state.entry_id = 0

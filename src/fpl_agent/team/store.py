@@ -30,7 +30,7 @@ def save(root: Path, obs: Observation) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{stamp}-{obs.kind}-{obs.screen or 'fields'}-{digest}.json"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(body + "\n")
+    tmp.write_text(body + "\n", encoding="utf-8")
     tmp.replace(path)  # atomic: a crash never leaves half a file
     return path
 
@@ -44,7 +44,7 @@ def load(root: Path, entry: int) -> tuple[list[Observation], list[str]]:
         return out, bad
     for p in sorted(d.glob("*.json")):
         try:
-            out.append(Observation.model_validate_json(p.read_text()))
+            out.append(Observation.model_validate_json(p.read_text(encoding="utf-8")))
         except (ValidationError, ValueError) as exc:
             bad.append(f"{p.name}: invalid ({type(exc).__name__}), skipped")
     return out, bad

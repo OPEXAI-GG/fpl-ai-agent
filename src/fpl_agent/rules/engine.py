@@ -22,7 +22,7 @@ class Rules:
         matches = sorted(d.glob(f"{season}_*.yaml"))
         if not matches:
             raise FileNotFoundError(f"no rules file for season {season} in {d}")
-        return cls(yaml.safe_load(matches[0].read_text()))
+        return cls(yaml.safe_load(matches[0].read_text(encoding="utf-8")))
 
     @classmethod
     def nearest(cls, season: int, directory: Path | None = None) -> Rules:

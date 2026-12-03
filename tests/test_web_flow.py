@@ -372,3 +372,61 @@ def test_web_cli_status_sample_forecast_publish_and_worker(world, published, mon
     finally:
         world[4].down = False
     assert web_cli.run(ns("worker")) == 0
+
+
+def test_the_local_site_merges_the_owners_typed_moves_only_when_told(world, tmp_path):
+    """The local launcher points WEB_TEAM_DIR at data_cache/team; a hosted site never does."""
+    from datetime import UTC, datetime
+
+    from fpl_agent.team import store
+    from fpl_agent.team.observation import Observation
+
+    svc = world[5]
+    public = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON)
+    store.save(tmp_path, Observation(
+        kind="correction", entry=ENTRY_A, season=SEASON, gameweek=public.gw,
+        observed_at=datetime.now(UTC), bank=27, free_transfers=0, transfers_made=2,
+    ))  # fmt: skip
+    mine = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON, team_dir=tmp_path)
+    assert mine.team.bank.value == 27 and mine.team.free_transfers.value == 0
+    assert public.team.bank.value != 27
+    assert planning.fingerprint(mine.team) != planning.fingerprint(public.team)  # a new plan
+    other = planning.load_state(svc.gateway, ENTRY_B, svc.rules, SEASON, team_dir=tmp_path)
+    assert other.team.bank.value != 27  # another entry is untouched
+
+
+def test_the_team_page_shows_saved_transfers_in_the_squad(world, tmp_path):
+    """With moves saved for this gameweek, the squad shown is the squad now: each player in takes
+    the slot of the one he replaced, marked as new; without them, the deadline lineup."""
+    from datetime import UTC, datetime
+
+    from fpl_agent.team import store
+    from fpl_agent.team.moves import moves_observation
+    from fpl_agent.web import views
+
+    svc = world[5]
+    public = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON)
+    plain = views.dashboard(public, [], None)
+    assert plain["squad_caption"] is None and not any(p["new"] for p in plain["squad"])
+    els = {e["id"]: e for e in public.bootstrap["elements"]}
+    first = plain["squad"][1]  # an outfield starter
+    out_el = els[first["fpl_id"]]
+    held = {p["fpl_id"] for p in plain["squad"]}
+    inn = next(
+        e for e in public.bootstrap["elements"]
+        if e["element_type"] == out_el["element_type"] and e["id"] not in held
+        and e["now_cost"] <= out_el["now_cost"]
+    )  # fmt: skip
+    from fpl_agent.team.public import public_view
+
+    view = public_view(public.entry_id, public.gw, public.picks, public.transfers, public.history,
+                       public.bootstrap, svc.rules, datetime.now(UTC))  # fmt: skip
+    obs = moves_observation(view, public.bootstrap, [(out_el["web_name"], inn["web_name"])],
+                            datetime.now(UTC), SEASON, free_transfers=0)  # fmt: skip
+    store.save(tmp_path, obs)
+    mine = planning.load_state(svc.gateway, ENTRY_A, svc.rules, SEASON, team_dir=tmp_path)
+    d = views.dashboard(mine, [], None)
+    now = {p["slot"]: p for p in d["squad"]}
+    assert now[first["slot"]]["fpl_id"] == inn["id"] and now[first["slot"]]["new"]
+    assert sum(p["new"] for p in d["squad"]) == 1
+    assert inn["web_name"] in d["squad_label"] and d["squad_caption"]

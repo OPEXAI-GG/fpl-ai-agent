@@ -194,13 +194,17 @@ class SampleGateway(Gateway):
     def __init__(self, root: Path) -> None:  # noqa: D107  (no store, no client)
         self.root = Path(root)
         stamp = self.root / "captured_at.txt"
-        self.fetched_at = float(stamp.read_text().strip()) if stamp.exists() else time.time()
+        self.fetched_at = (
+            float(stamp.read_text(encoding="utf-8").strip()) if stamp.exists() else time.time()
+        )
 
     def _file(self, name: str) -> Fetched:
         p = self.root / f"{name}.json"
         if not p.exists():
             raise ProviderUnavailable("The sample data has not been prepared on this server.")
-        return Fetched(json.loads(p.read_text()), self.fetched_at, source=SAMPLE_SOURCE)
+        return Fetched(
+            json.loads(p.read_text(encoding="utf-8")), self.fetched_at, source=SAMPLE_SOURCE
+        )
 
     def bootstrap(self, force: bool = False) -> Fetched:
         return self._file("bootstrap")

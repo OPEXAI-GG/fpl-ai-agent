@@ -116,6 +116,7 @@ export interface SquadPlayer {
   total_points: number;
   next: { xp: number; p_start: number | null } | null;
   fixtures: FixtureCell[];
+  new?: boolean;
 }
 
 export interface RankRow {
@@ -137,6 +138,7 @@ export interface Dashboard {
   facts: TeamFacts;
   squad: SquadPlayer[];
   squad_label: string;
+  squad_caption?: string | null;
   active_chip: string | null;
   rank_history: RankRow[];
   chips_used: { name: string; event: number; time: string }[];

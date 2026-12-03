@@ -141,3 +141,71 @@ def match_frame(db: FootballDB, source: str = "fotmob") -> pd.DataFrame:
     if not df.empty:
         df["date"] = pd.to_datetime(df["date"])
     return df
+
+
+def fpl_match_frame(db: FootballDB, min_season: int = 2025) -> pd.DataFrame:
+    """The same per-player per-match rows as `match_frame`, built from FPL's own match data
+    (`fpl_points_gw.stats`): minutes, expected goals and assists, and the defensive-contribution
+    counts (clearances, blocks and interceptions, tackles, recoveries). These come from the
+    official FPL API, so they stay current when the unofficial detailed sources stop answering.
+
+    The defensive counts exist from 2025/26, when FPL introduced them, hence `min_season`. A
+    player's club comes from his FPL squad row nearest that gameweek, and must be one of the two
+    clubs in the fixture. The team's xG is the sum of its players' FPL xG in that match."""
+    sql = f"""
+        SELECT mi.match_id, f.player_id, f.season, f.gw, m.competition_id AS comp,
+               m.match_date AS date, m.home_team_id AS home, m.away_team_id AS away, f.minutes,
+               {_json("expected_goals")} AS xg, {_json("expected_assists")} AS xa,
+               {_json("clearances_blocks_interceptions")} AS cbi, {_json("tackles")} AS tackles,
+               {_json("recoveries")} AS recoveries, {_json("goals_scored")} AS goals,
+               {_json("assists")} AS assists, {_json("yellow_cards")} AS yellow_cards,
+               {_json("red_cards")} AS red_cards
+        FROM fpl_points_gw f
+        JOIN match_ids mi ON mi.source = 'fpl' AND mi.source_id = CAST(f.fixture_id AS VARCHAR)
+        JOIN matches m ON m.match_id = mi.match_id AND m.season = f.season
+        WHERE f.season >= ? AND f.player_id IS NOT NULL AND f.minutes IS NOT NULL
+    """
+    cols = ["match_id", "player_id", "team_id", "comp", "season", "date", "minutes", "position",
+            "team_xg", *[k.lower() for k in MATCH_STATS]]  # fmt: skip
+    rows = db.query(sql, [min_season])
+    if rows.empty:
+        return pd.DataFrame(columns=cols)
+    squads = db.query(
+        "SELECT season, gw AS squad_gw, player_id, arg_max(team_id, snapshot_at) AS team_id, "
+        "arg_max(position, snapshot_at) AS position FROM fpl_players_gw "
+        "WHERE season >= ? AND player_id IS NOT NULL GROUP BY ALL",
+        [min_season],
+    )
+    d = rows.merge(squads, on=["season", "player_id"])
+    d = d[(d["team_id"] == d["home"]) | (d["team_id"] == d["away"])]
+    d = d.assign(dist=(d["squad_gw"] - d["gw"]).abs(), later=d["squad_gw"] > d["gw"])
+    d = d.sort_values(["match_id", "player_id", "dist", "later", "squad_gw"])
+    d = d.drop_duplicates(["match_id", "player_id"]).copy()
+    d["cbit"] = d["cbi"] + d["tackles"]  # FPL's DEF quantity
+    d["cbirt"] = d["cbit"] + d["recoveries"]  # and the MID/FWD one
+    d["team_xg"] = d.groupby(["match_id", "team_id"])["xg"].transform("sum")
+    d["date"] = pd.to_datetime(d["date"])
+    return canonical(d[cols].reset_index(drop=True), MATCH_KEYS)
+
+
+def detail_frame(db: FootballDB) -> pd.DataFrame:
+    """Per-player per-match detail for the rate models: FotMob where it has the match, and FPL's
+    own match data (`fpl_match_frame`) for the matches FotMob does not have. Each match comes
+    from one source only, so a player's minutes are never counted twice."""
+    fm = match_frame(db)
+    fpl = fpl_match_frame(db)
+    fpl = fpl[~fpl["match_id"].isin(set(fm["match_id"]))]
+    if fpl.empty:
+        return fm
+    if fm.empty:
+        return fpl
+    return canonical(pd.concat([fm, fpl[fm.columns]], ignore_index=True), MATCH_KEYS)
+
+
+def fpl_team_xg(db: FootballDB, min_season: int = 2025) -> pd.DataFrame:
+    """Team xG per match from FPL's own match data (the sum of its players' xG): match_id,
+    team_id, team_xg. Used for matches no other source has xG for."""
+    d = fpl_match_frame(db, min_season)
+    if d.empty:
+        return pd.DataFrame(columns=["match_id", "team_id", "team_xg"])
+    return d.drop_duplicates(["match_id", "team_id"])[["match_id", "team_id", "team_xg"]]

@@ -82,7 +82,7 @@ def fit_player_rates(
 ) -> pd.DataFrame:
     """Rates for every player in `positions` (player_id -> position).
 
-    `pm` is features.match_frame (detailed per-match data); `frame` is features.player_gw_frame
+    `pm` is features.detail_frame (detailed per-match data); `frame` is features.player_gw_frame
     (official FPL history, used for cards, finishing and the exact DefCon counts).
     """
     tr = translations or Translations(target=target)
@@ -99,7 +99,10 @@ def fit_player_rates(
     d["ew"] = d["w"] * d["expo"]
     d["xg_w"] = d["w"] * d["xg"].fillna(0) * d["fx_share"]
     d["xa_w"] = d["w"] * d["xa"].fillna(0) * d["fx_xa"]
-    d["has_xg"] = d["xg"].notna() & d["expo"].notna()
+    # A match with player xG records only the players who had any: a missing value there is 0,
+    # and the minutes still count as exposure. Only a match with no player xG at all is skipped.
+    match_has_xg = d["xg"].notna().groupby(d["match_id"]).transform("any")
+    d["has_xg"] = match_has_xg & d["expo"].notna()
     d.loc[~d["has_xg"], ["ew", "xg_w", "xa_w"]] = 0.0
     d["cb_w"] = d["w"] * np.where(d["player_id"].map(positions) == "DEF",
                                   d["cbit"].fillna(0) * d["fx_cbit"],

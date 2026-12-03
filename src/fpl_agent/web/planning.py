@@ -23,6 +23,7 @@ import json
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fpl_agent.config import Settings
@@ -87,9 +88,16 @@ class PublicState:
 
 
 def load_state(
-    gw: Gateway, entry_id: int, rules: Rules, season: int, force: bool = False
+    gw: Gateway,
+    entry_id: int,
+    rules: Rules,
+    season: int,
+    force: bool = False,
+    team_dir: Path | None = None,
 ) -> PublicState:
-    """Everything public about the entry that the plan and the dashboard need."""
+    """Everything public about the entry that the plan and the dashboard need. With `team_dir`
+    (the local owner's install only), stored screen reads and typed moves are merged too, so a
+    squad changed since the last deadline is planned as it is now."""
     b = gw.bootstrap()
     ev = next_event(Bootstrap.model_validate(b.body))
     if ev is None:
@@ -118,7 +126,8 @@ def load_state(
         rules=rules,
         bootstrap=b.body,
         public=pv,
-        root=None,
+        root=team_dir,
+        fixtures=lambda: gw.fixtures().body,
     )
     sources = {
         "bootstrap": b.meta(),

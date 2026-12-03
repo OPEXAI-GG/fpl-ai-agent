@@ -118,6 +118,7 @@ def create_app(settings: WebSettings | None = None, gateway: Gateway | None = No
                 svc.rules,
                 svc.settings.season,
                 force=force,
+                team_dir=None if entry == SAMPLE else svc.settings.team_dir,
             )
         except EntryNotFound as exc:
             raise _err(404, "not_found", "FPL has no team with that ID.") from exc
