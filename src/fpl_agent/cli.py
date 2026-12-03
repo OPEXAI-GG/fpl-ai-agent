@@ -438,6 +438,17 @@ def backtest_cmd(args: argparse.Namespace) -> int:
 
     db = _open_db(args)
     gws = list(range(args.from_gw, args.to_gw + 1))
+    if args.outage_from:
+        from datetime import date
+        from pathlib import Path
+
+        out = backtest.outage_ablation(db, int(args.season), gws,
+                                       date.fromisoformat(args.outage_from),
+                                       SimConfig(n=args.samples))  # fmt: skip
+        print(json.dumps(out, indent=2))
+        if args.out:
+            Path(args.out).write_text(json.dumps(out, indent=2), encoding="utf-8")
+        return 0 if out["status"] == "ok" else 2
     res = backtest.projection_backtest(db, int(args.season), gws, SimConfig(n=args.samples))
     if res.empty:
         print("no gameweeks could be back-tested (not enough history in the database)")
@@ -669,6 +680,8 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--to-gw", type=int, default=20)
     bt.add_argument("--samples", type=int, default=600)
     bt.add_argument("--out", default=None)
+    bt.add_argument("--outage-from", default=None,
+                    help="YYYY-MM-DD: compare with FotMob/Understat cut off then")  # fmt: skip
     rp = sub.add_parser("replay", help="run the agent through a past season, scored on real points")
     rp.add_argument("--db", default="data_cache/football.duckdb")
     rp.add_argument("--import-dir", default=None)
