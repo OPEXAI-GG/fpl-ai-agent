@@ -7,7 +7,7 @@ export function useSession() {
   const s = useSWR<Session>("/api/session", fetcher, { revalidateOnFocus: false });
   return {
     ...s,
-    async update(patch: Partial<{ strategy: string; target_rank: number; timezone: string }>) {
+    async update(patch: Partial<{ strategy: string; target_rank: number; timezone: string; league_id: number }>) {
       const next = await api<Session>("/api/session", { method: "PATCH", body: JSON.stringify(patch) });
       await s.mutate(next, { revalidate: false });
       return next;

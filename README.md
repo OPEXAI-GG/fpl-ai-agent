@@ -27,6 +27,9 @@ your team. Live execution is implemented but has only been tested against mock s
   chips constrain an eight-gameweek horizon by default (`--horizon` is configurable).
 - **Explains and reviews decisions:** stores forecasts and plans, reviews finalized outcomes,
   and records bounded calibration and learning updates.
+- **Keeps a verifiable track record:** each issued forecast is committed by hash before the
+  deadline and revealed after it, so anyone can check it was not edited
+  ([operations](docs/operations.md#forecast-issue-cycle-and-public-track-record)).
 - **Automates the routine:** data refresh, planning, backtests, and weekly reviews have existing
   GitHub Actions workflows. Discord provides an optional command interface.
 
@@ -38,7 +41,9 @@ your team. Live execution is implemented but has only been tested against mock s
 | Weekly evaluation and learning | Implemented with finality checks, matched comparisons, and rollback |
 | Workload feature | Shadow by default; historical validation has not established an accuracy gain |
 | Live FPL execution | Implemented; real-account behavior remains unverified |
-| Website and subscriptions | Planned |
+| Forecast issue cycle and track record | Implemented; runs on FPL data alone, dry mode |
+| Website | Read-only demo: plan, check a move, squad alerts, mini-league mode |
+| Accounts and subscriptions | Planned |
 
 Performance evidence and its limitations are documented in [model validation](docs/intelligence.md)
 and the [runtime verification report](docs/validation-2026-11-04.md). Rank improvement is an

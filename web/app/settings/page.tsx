@@ -23,6 +23,11 @@ const STRATEGIES = [
     label: "Rank-chasing",
     text: "Keeps the balanced squad rules but, while you are behind your target, captains the least-owned option within a small expected-points margin of the best.",
   },
+  {
+    key: "league",
+    label: "Mini-league",
+    text: "Plays against the rivals in one of your classic leagues: players they all own are protected and, while you trail the leader, the captain is the one they have least.",
+  },
 ];
 const TARGETS = [10000, 100000, 1000000];
 
@@ -41,6 +46,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<unknown>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [leagueOpen, setLeagueOpen] = useState(false);
+  const [leagueText, setLeagueText] = useState("");
   if (s.error) return <ErrorState error={s.error} />;
   if (!s.data) return <Loading label="Loading your settings…" />;
   const p = s.data.prefs;
@@ -81,7 +88,10 @@ export default function SettingsPage() {
           <legend className="sr-only">Strategy</legend>
           {STRATEGIES.map((x) => (
             <label key={x.key} className={`flex cursor-pointer gap-3 rounded-lg border-2 bg-paper p-3 ${p.strategy === x.key ? "border-pitch" : "border-line"}`}>
-              <input type="radio" name="strategy" className="mt-1 h-5 w-5 accent-[var(--color-pitch)]" checked={p.strategy === x.key} onChange={() => save({ strategy: x.key }, `${x.label} strategy`)} />
+              <input type="radio" name="strategy" className="mt-1 h-5 w-5 accent-[var(--color-pitch)]" checked={p.strategy === x.key} onChange={() => {
+                  if (x.key === "league" && !p.league_id) setLeagueOpen(true);
+                  else save({ strategy: x.key }, `${x.label} strategy`);
+                }} />
               <span>
                 <span className="font-semibold">{x.label}</span>
                 <span className="block text-sm text-slate">{x.text}</span>
@@ -100,6 +110,41 @@ export default function SettingsPage() {
               ))}
             </select>
           </label>
+        )}
+        {(p.strategy === "league" || leagueOpen) && (
+          <form
+            className="mt-3 flex flex-wrap items-end gap-3"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const id = Number(leagueText.trim());
+              if (!Number.isInteger(id) || id <= 0) {
+                setErr(new Error("A league ID is a whole number, the digits after /leagues/ in its FPL address."));
+                return;
+              }
+              await save({ strategy: "league", league_id: id }, `mini-league ${id}`);
+              setLeagueOpen(false);
+              setLeagueText("");
+            }}
+          >
+            <label className="flex flex-col text-sm font-semibold">
+              {p.league_id ? `Mini-league ID (now ${p.league_id})` : "Mini-league ID"}
+              <input
+                inputMode="numeric"
+                className="num mt-1 min-h-11 w-48 rounded-lg border border-line bg-paper px-3 font-normal"
+                placeholder="e.g. 314159"
+                value={leagueText}
+                onChange={(e) => setLeagueText(e.target.value)}
+              />
+            </label>
+            <Button type="submit" disabled={saving || !leagueText.trim()}>
+              {p.league_id ? "Change league" : "Use this league"}
+            </Button>
+            <p className="w-full text-xs text-slate">
+              Find it in the address of the league&apos;s standings page on the FPL site. Only classic leagues are
+              supported; the top 50 rivals&apos; public squads are read. If the league can&apos;t be read, the plan falls back to
+              Balanced and says so.
+            </p>
+          </form>
         )}
         <p className="mt-3 text-sm">A new strategy makes a new plan the next time you open This week.</p>
       </Section>

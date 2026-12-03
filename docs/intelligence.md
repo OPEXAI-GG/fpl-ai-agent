@@ -215,6 +215,26 @@ Brier and log loss). Points-level comparisons need `backtest`.
 * Limits: one season, one tuning/test split, minutes only (no points-level result), domestic
   cups missing, archive squad rows from the previous gameweek. The feature stays in shadow.
 
+## Minutes challenger: strictly forward test
+
+`model/challengers.py` holds a gradient-boosted minutes model (P(start), P(60+), P(cameo)) that
+has only been backtested. To test it without hindsight, every issued forecast is now joined by a
+`challenger-minutes` run made at the same cutoff from features of earlier gameweeks only
+(`issue_minutes`). It is registered with `pit.register_run`, so `pit.eligible_run` picks it only
+when it was made before the deadline. Once results are final, `minutes_forward` scores both on
+P(start) Brier on identical players (one fixture, recorded start), with the uncertainty taken
+over gameweeks. It is shadow only: nothing reads it to plan, a failure never blocks the issued
+forecast, and it stays in shadow until the learning gate's evidence policy is met.
+
+## Chip search screening
+
+Before simulating a chip scenario, the chip search computes an optimistic bound on its gain:
+for Triple Captain the best decayed captain expected points that week, for Free Hit a one-week
+unconstrained solve. A scenario whose bound cannot reach the threshold (with a 0.5-point slack)
+is skipped and marked `screened` in the report. Wildcard and Bench Boost are never screened. On
+three synthetic seeds it cut chip-search time by about 40% (for example 260 s to 141 s) with
+the same chip chosen every time; this is a speed result on synthetic data, not an accuracy claim.
+
 ## Commands
 
 | Command | What |

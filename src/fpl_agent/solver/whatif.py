@@ -11,11 +11,12 @@ three times on the same forecast and inputs:
 All three are scored in the same simulated worlds (auto-subs, captain cover, hits), so the answer
 is a distribution, not one number: the mean gain over rolling and over the plan, the 10th to 90th
 percentile, and how often your move comes out ahead. No chip is played in any of the three, so a
-check takes seconds rather than the chip search's minutes.
+check takes seconds (the three solves run in parallel) rather than the chip search's minutes.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -151,14 +152,19 @@ def check_moves(state: SquadState, proj: Projection, rules: Rules,
             raise MoveError(f"{nm(i)} is flagged as unavailable, so the plan cannot buy him.")
     plain = replace(base, chips={}, free_hit_values={})
     gw0 = base.gws[0]
-    try:
-        mine = solve_plan(replace(plain, forced_in=frozenset(ins), forced_out=frozenset(outs),
-                                  first_transfers=len(moves)), cfg)  # fmt: skip
-    except Infeasible as exc:
-        raise MoveError("These moves do not fit: check the money in the bank and the limit of "
-                        "three players per club.") from exc  # fmt: skip
-    roll = solve_plan(replace(plain, no_transfer_gws=frozenset({gw0})), cfg)
-    best = solve_plan(plain, cfg)
+    jobs = [replace(plain, forced_in=frozenset(ins), forced_out=frozenset(outs),
+                    first_transfers=len(moves)),
+            replace(plain, no_transfer_gws=frozenset({gw0})), plain]  # fmt: skip
+    # The three solves are independent and HiGHS releases the GIL: run them side by side, which
+    # halves the wait on the website (about 36 s to 17 s on a real squad, 8 gameweeks).
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(solve_plan, j, cfg) for j in jobs]
+        try:
+            mine = futures[0].result()
+        except Infeasible as exc:
+            raise MoveError("These moves do not fit: check the money in the bank and the limit "
+                            "of three players per club.") from exc  # fmt: skip
+        roll, best = futures[1].result(), futures[2].result()
     rng = np.random.default_rng(seed)
     n = proj.points.shape[2]
     worlds = rng.choice(n, size=min(n_worlds, n), replace=False)

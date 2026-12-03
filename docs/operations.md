@@ -47,6 +47,7 @@ The scheduled plan reads `AGENT_MODE` from the repository variable. Setting
 | [CI](../.github/workflows/ci.yml) | PRs and master pushes | Lint, formatting, coverage gate, CLI smoke, and Discord tests |
 | [Data](../.github/workflows/data.yml) | Daily / weekly and manual | Refresh and publish the football database |
 | [Backfill](../.github/workflows/backfill.yml) | Scheduled / manual | Resume historical ingestion |
+| [Issue](../.github/workflows/issue.yml) | Every three hours and manual | Observe FPL; issue, commit and later reveal the shared forecast; source health; owner squad alerts |
 | [Plan](../.github/workflows/plan.yml) | Every two hours and manual | Deadline-gated planning; publishes reports/database and can notify |
 | [Backtest](../.github/workflows/backtest.yml) | Manual | Read-only projection, replay, retro, or explanation workflow; uploads artifacts |
 | [Review](../.github/workflows/review.yml) | Tuesday and manual | Review, evaluate, learn, collect lessons, publish, and notify |
@@ -74,6 +75,45 @@ workflow input keeps the run dry and suppresses publishing/notifications as impl
   without event status needs a successful data refresh before evaluation or learning can proceed.
 - Learning retains the current state when evidence is missing or insufficient. Use
   `learn --history` and `learn --rollback` for inspection and recovery.
+
+## Forecast issue cycle and public track record
+
+`fpl-agent issue` (run by `issue.yml`, always `AGENT_MODE=dry`) does three things on FPL data
+alone, so it keeps working when FotMob or Understat are down:
+
+1. **Observe.** Every run stores a compact row per player in `fpl_observations` (status,
+   chance, news, price, ownership, transfers). These are the history that alerts and price
+   tracking read.
+2. **Issue when due.** The forecast is issued twice per gameweek: a *first* forecast from 30
+   hours before the deadline and a *final* one from 6 hours before, never inside 45 minutes.
+   A due run refreshes FPL and results first (FPL and football-data only), then issues the
+   primary and the calibrated forecast. `--force` issues now.
+3. **Commit, then reveal.** Each issued run gets a SHA-256 digest of its canonical rows in
+   `forecast_commitments`, published as JSON to the `track-record` release before the deadline.
+   After the deadline, `fpl-agent track-record reveal` writes the full forecast; anyone can run
+   `track-record verify --file F` to check it hashes to the digest that was published first.
+   `scripts/track_record_publish.sh` never replaces an asset that already exists.
+
+The database is published only after a forecast is issued, and never when any core table has
+fewer rows than the export it started from (`issue.shrunk_tables`).
+
+| Command | What |
+|---|---|
+| `issue [--force] [--no-update] [--commit-dir D]` | observe; issue and commit when due |
+| `track-record reveal\|verify\|list` | publish past forecasts, check one against its digest |
+| `sources [--json]` | freshness of every source; exit 3 when a critical one (FPL) is stale |
+| `alerts --entry N [--hours H] [--notify]` | FPL flag and price changes for one squad |
+
+Owner squad alerts in `issue.yml` run only when `FPL_ENTRY_ID` is set, and notify only when the
+repository variable `ALERTS_NOTIFY` is `true`.
+
+### What losing FotMob and Understat costs (measured)
+
+`fpl-agent backtest --outage-from DATE` refits the projection with every non-FPL source cut off
+from that date. On 2025/26 GW16–30, with an outage from 1 Dec 2025 (400 samples, 11,996 player
+rows), MAE was 0.9484 with all sources and 0.9487 without them: a difference of +0.0003 ± 0.0013
+points, so no loss was established. This is a historical backtest on one season, not a forward
+result; it is the reason the issue cycle runs on FPL data alone and no licensed feed is bought.
 
 See [intelligence.md](intelligence.md) for the detailed evaluation contract and
 [architecture.md](architecture.md) for the component map.
