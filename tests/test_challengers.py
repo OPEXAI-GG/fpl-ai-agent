@@ -118,7 +118,12 @@ def test_the_minutes_challenger_is_issued_before_the_deadline_and_scored_forward
                                            "finished": True, "data_checked": True,
                                            "observed_at": deadline}]))  # fmt: skip
     made = deadline - timedelta(hours=3)
-    rid = chal.issue_minutes(db, 2024, gw, made, None, train_seasons=[2023])
+    from datetime import UTC
+
+    # the issue cycle passes an aware time (a real run failed here on comparing it with the
+    # stored naive deadline); the run is stored in naive UTC like every other run
+    rid = chal.issue_minutes(db, 2024, gw, made.replace(tzinfo=UTC), None,
+                             train_seasons=[2023])  # fmt: skip
     assert rid and pit.eligible_run(db, 2024, gw, variant=chal.VARIANT).run_id == rid
     assert chal.minutes_forward(db, 2024, [gw])["status"] == "waiting"  # no simulator run yet
     db.append("projections", pd.DataFrame({

@@ -727,6 +727,7 @@ def issue_minutes(db: FootballDB, season: int, gw: int, created_at, parent_run_i
 
     from fpl_agent import pit
 
+    created_at = pit.utc(created_at)  # the issue cycle passes an aware time; storage is naive UTC
     pr = predict_minutes(db, season, gw, train_seasons)
     if pr.empty:
         return None
