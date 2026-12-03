@@ -1,0 +1,72 @@
+name: issue
+# The weekly issue-and-record cycle, on FPL's own public data only (FotMob and Understat are not
+# needed). Every 3 hours: observe FPL (prices, ownership, availability flags) into the database.
+# Inside a gameweek's forecast window (30 h to 45 min before the deadline): refresh from FPL,
+# issue the shared forecast, register it and publish its SHA-256 commitment before the deadline.
+# Read-only for every FPL team: nothing signs in, no squad is read, no plan is made, no Discord.
+# The database is published only when no table lost rows.
+on:
+  schedule:
+    - cron: "40 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "issue a forecast now, whatever the window says (true/false)"
+        default: "false"
+permissions:
+  contents: write           # publishes the database and the commitments as release assets
+concurrency:
+  group: data               # never at the same time as the review or another database writer
+  cancel-in-progress: false
+jobs:
+  issue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AGENT_MODE: dry
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Restore database
+        run: scripts/data_restore.sh data_cache/export
+      - name: Observe, and issue when due
+        id: run
+        run: |
+          force=""
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then force="--force"; fi
+          uv run fpl-agent issue --db data_cache/football.duckdb --import-dir data_cache/export \
+            --export data_cache/out --commit-dir data_cache/commitments $force \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Source health
+        continue-on-error: true   # a stale optional source is reported, never blocking
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          uv run fpl-agent sources --db data_cache/football.duckdb | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish commitments before the deadline
+        if: ${{ steps.run.outputs.issued == 'true' }}
+        run: scripts/track_record_publish.sh data_cache/commitments
+      - name: Reveal forecasts whose deadline has passed
+        continue-on-error: true   # revealing is retried on every run; it never blocks publishing
+        run: |
+          uv run fpl-agent track-record reveal --db data_cache/football.duckdb \
+            --out data_cache/revealed
+          scripts/track_record_publish.sh data_cache/revealed
+      - name: Squad alerts for the owner's team (summary only unless ALERTS_NOTIFY is true)
+        if: ${{ vars.FPL_ENTRY_ID != '' }}
+        continue-on-error: true
+        env:
+          FPL_ENTRY_ID: ${{ vars.FPL_ENTRY_ID }}
+          ALERTS_NOTIFY: ${{ vars.ALERTS_NOTIFY }}
+          NOTIFY_WEBHOOK: ${{ secrets.NOTIFY_WEBHOOK || secrets.Discord_webhook }}
+        run: |
+          notify=""
+          if [ "$ALERTS_NOTIFY" = "true" ]; then notify="--notify"; fi
+          uv run fpl-agent alerts --db data_cache/football.duckdb --hours 3.5 $notify \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Publish database
+        if: ${{ steps.run.outputs.publish == 'true' }}
+        run: scripts/data_publish.sh data_cache/out

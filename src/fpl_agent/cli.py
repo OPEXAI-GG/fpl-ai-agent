@@ -722,9 +722,14 @@ def main(argv: list[str] | None = None) -> int:
     from fpl_agent.web import cli as web_cli
 
     web_cli.add_parser(sub)
+    from fpl_agent import ops_cli
+
+    ops_cli.add_parsers(sub)
     args = parser.parse_args(argv)
     if args.cmd == "web":
         return web_cli.run(args)
+    if args.cmd in ops_cli.COMMANDS:
+        return ops_cli.run(args)
     settings = Settings.from_env()
     extra = {
         "features": features_cmd,

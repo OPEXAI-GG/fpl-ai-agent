@@ -115,6 +115,23 @@ TABLES["learning_updates"] = """
     result_version INTEGER, created_at TIMESTAMP, reason VARCHAR,
     PRIMARY KEY (season, gw, evidence_key)"""
 
+# ---- issue-and-record cycle (additive) -----------------------------------------------------------
+# One compact row per player each time FPL is observed (every few hours), stamped when it was seen:
+# prices, ownership, availability flags and net transfers over time, which the bootstrap snapshot
+# alone does not keep. `gw` is the upcoming gameweek at that moment.
+TABLES["fpl_observations"] = """
+    season INTEGER, gw INTEGER, observed_at TIMESTAMP, fpl_id INTEGER, now_cost INTEGER,
+    selected_by_percent DOUBLE, status VARCHAR, chance_next INTEGER, news VARCHAR,
+    news_added TIMESTAMP, transfers_in_event INTEGER, transfers_out_event INTEGER,
+    cost_change_event INTEGER, ep_next DOUBLE, form DOUBLE,
+    PRIMARY KEY (season, observed_at, fpl_id)"""
+
+# A SHA-256 of each issued forecast's canonical rows, published before its deadline (issue.py).
+TABLES["forecast_commitments"] = """
+    run_id VARCHAR PRIMARY KEY, season INTEGER, gw INTEGER, created_at TIMESTAMP,
+    deadline TIMESTAMP, eligible BOOLEAN, algo VARCHAR, digest VARCHAR, rows INTEGER,
+    committed_at TIMESTAMP"""
+
 TABLES["schema_migrations"] = """
     name VARCHAR PRIMARY KEY, applied_at TIMESTAMP"""
 

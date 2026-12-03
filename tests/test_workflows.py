@@ -137,3 +137,20 @@ def test_learning_step_is_optional_and_runs_before_publishing():
     assert s["continue-on-error"] is True and "learn --db" in s["run"]
     assert names.index("Weekly evaluation and learning state") < names.index("Publish database")
     assert "learn" not in (WF / "plan.yml").read_text()  # the plan workflow is unchanged
+
+
+def test_issue_workflow_is_read_only_for_teams_and_guards_publishing():
+    wf = load(WF / "issue.yml")
+    assert wf["concurrency"]["group"] == "data" and wf["concurrency"]["cancel-in-progress"] is False
+    job = wf["jobs"]["issue"]
+    assert job["env"]["AGENT_MODE"] == "dry"
+    text = (WF / "issue.yml").read_text()
+    for secret in ("FPL_REFRESH_TOKEN", "ANTHROPIC_API_KEY", "FPL_TOKEN_URL"):
+        assert secret not in text  # never signs in, never reads news
+    steps = {s.get("name"): s for s in job["steps"]}
+    assert steps["Publish database"]["if"] == "${{ steps.run.outputs.publish == 'true' }}"
+    names = list(steps)
+    assert names.index("Observe, and issue when due") < names.index("Publish database")
+    assert "ALERTS_NOTIFY" in text  # alerts reach Discord only when switched on
+    script = WF.parent.parent / "scripts" / "track_record_publish.sh"
+    assert script.stat().st_mode & 0o111 and "kept" in script.read_text()  # never replaced
