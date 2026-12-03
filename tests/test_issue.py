@@ -161,6 +161,7 @@ def test_run_issues_registers_and_commits_on_a_synthetic_world(world, tmp_path):
     details = db.query("SELECT detail FROM projections WHERE run_id = ?", [res.issued_run_id])
     assert any("p_start" in json.loads(d) for d in details["detail"])  # minutes are stored
     assert {c["run_id"] for c in res.commitments} == {res.run_id, res.issued_run_id}
+    assert any(n.startswith("minutes challenger") for n in res.notes)  # shadow, never blocking
     files = issue.write_commitments(res, tmp_path)
     assert len(files) == 2 and all(f.exists() for f in files)
     again = issue.run(db, SEASON, fpl=FakeFPL(raw), now=(now + timedelta(hours=1)).replace(

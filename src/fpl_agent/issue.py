@@ -261,8 +261,8 @@ def issue_forecast(db: FootballDB, season: int, gw: int, now: datetime, horizon:
 
 
 def run(db: FootballDB, season: int, fpl=None, now: datetime | None = None, update: bool = True,
-        force: bool = False, horizon: int = 8, samples: int = 1000,
-        http=None) -> IssueResult:  # fmt: skip
+        force: bool = False, horizon: int = 8, samples: int = 1000, http=None,
+        challenger: bool = True) -> IssueResult:  # fmt: skip
     """Observe FPL, and when a forecast is due, refresh the database from FPL and issue it."""
     from fpl_agent.data.fpl_client import FPLClient
 
@@ -307,6 +307,15 @@ def run(db: FootballDB, season: int, fpl=None, now: datetime | None = None, upda
         return res
     res.commitments = [commit(db, res.run_id), commit(db, res.issued_run_id)]
     res.status = "issued"
+    if challenger:  # shadow only: a failure here never blocks the issued forecast
+        from fpl_agent.model import challengers
+
+        try:
+            cid = challengers.issue_minutes(db, season, gw, now, res.issued_run_id)
+            res.notes.append(f"minutes challenger: {cid or 'no rows'}")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("minutes challenger failed: %s", exc)
+            res.notes.append(f"minutes challenger skipped: {type(exc).__name__}")
     return res
 
 
