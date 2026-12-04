@@ -6,6 +6,8 @@ rolling window), so a feature never contains information from the match it is us
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
 import pandas as pd
 
@@ -188,11 +190,17 @@ def fpl_match_frame(db: FootballDB, min_season: int = 2025) -> pd.DataFrame:
     return canonical(d[cols].reset_index(drop=True), MATCH_KEYS)
 
 
-def detail_frame(db: FootballDB) -> pd.DataFrame:
+def detail_frame(db: FootballDB, outage_from: date | None = None) -> pd.DataFrame:
     """Per-player per-match detail for the rate models: FotMob where it has the match, and FPL's
     own match data (`fpl_match_frame`) for the matches FotMob does not have. Each match comes
-    from one source only, so a player's minutes are never counted twice."""
+    from one source only, so a player's minutes are never counted twice.
+
+    `outage_from` simulates FotMob going dark on that date (as it did in November 2026): its
+    matches from then on are dropped, so FPL's data stands in for the Premier League and other
+    competitions stop. Used by the outage ablation in `backtest`; None = everything stored."""
     fm = match_frame(db)
+    if outage_from is not None and not fm.empty:
+        fm = fm[fm["date"] < pd.Timestamp(outage_from)]
     fpl = fpl_match_frame(db)
     fpl = fpl[~fpl["match_id"].isin(set(fm["match_id"]))]
     if fpl.empty:

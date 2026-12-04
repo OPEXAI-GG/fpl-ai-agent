@@ -32,6 +32,7 @@ from fpl_agent.solver.planner import (
     free_hit_team,
     solve_plan,
 )
+from fpl_agent.solver.planner import _free_hit_solve as _fh_solve
 
 MIN_GAIN = {
     "wildcard": 6.0,
@@ -49,6 +50,9 @@ class ChipConfig:
     min_gain: dict = field(default_factory=lambda: dict(MIN_GAIN))
     min_win: dict = field(default_factory=lambda: dict(MIN_WIN))
     scenario_time_limit: float = 20.0
+    # skip a scenario whose proven upper bound cannot reach the chip's threshold (never for a
+    # must-use chip); the decision is unchanged, only the solves that could not matter are saved
+    screen: bool = True
 
 
 @dataclass
@@ -63,6 +67,7 @@ class Scenario:
     note: str = ""
     optimal: bool = True  # False: the time limit stopped the solve before optimality was proven
     max_gain: float | None = None  # proven upper bound of `gain` (None: no bound reported)
+    screened: bool = False  # not solved: its upper bound is below the threshold
 
 
 @dataclass
@@ -133,10 +138,19 @@ def search(base: PlanInput, proj: Projection, rules: Rules, available: dict[str,
     base_real = score_plan(base_plan, proj, rules, worlds)
     baseline = Scenario(None, None, base_plan)
     out: list[Scenario] = []
+    horizon_end = base.gws[-1]
     for chip, (lo, hi) in available.items():
+        need = 0.0 if hi <= horizon_end else cc.min_gain[chip]
         for gw in base.gws:
             if not lo <= gw <= hi:
                 continue
+            if cc.screen and need > 0:
+                ub = upper_bound(chip, base.gws.index(gw), base, base_plan, scfg, squad_value)
+                if ub is not None and ub < need:
+                    out.append(Scenario(chip, gw, base_plan, gain=ub, win_share=0.0, ok=False,
+                                        note=f"screened: at most {ub:+.1f}", max_gain=ub,
+                                        screened=True))  # fmt: skip
+                    continue
             try:
                 plan = scenario(base, chip, gw, scfg, base.candidates, squad_value)
             except Exception as exc:  # noqa: BLE001 - an infeasible scenario is just not an option
@@ -153,6 +167,32 @@ def search(base: PlanInput, proj: Projection, rules: Rules, available: dict[str,
                           optimal=optimal, max_gain=gain if optimal else bound)  # fmt: skip
             out.append(sc)
     return _decide(base, baseline, out, available, cc)
+
+
+SCREEN_SLACK = 0.5  # points added to every bound: the baseline is solved to a relative gap
+
+
+def upper_bound(chip: str, t: int, base: PlanInput, base_plan: Plan, cfg: PlannerConfig,
+                squad_value: int) -> float | None:  # fmt: skip
+    """A proven ceiling on a chip scenario's `gain` at week index `t`, or None when there is no
+    cheap one (Wildcard, Bench Boost).
+
+    * Triple Captain: the plan's objective is any legal plan's ordinary objective plus one more
+      captain multiple, so the gain over the (optimal) baseline is at most the decayed expected
+      points of the best player that week.
+    * Free Hit: the gain is capped at that week's Free Hit team minus the baseline's week
+      (`_gain`), and the team's own value is a one-week solve, far cheaper than the full plan.
+    """
+    slack = SCREEN_SLACK + cfg.gap * abs(base_plan.objective)
+    if chip == "3xc":
+        best = max((c.xp[t] for c in base.candidates), default=0.0)
+        return cfg.decay**t * max(best, 0.0) + slack
+    if chip == "freehit":
+        fh_obj, *_ = _fh_solve(base.candidates, t, squad_value, cfg,
+                               no_start=base.no_start if t == 0 else frozenset())  # fmt: skip
+        was = base_plan.weeks[t]
+        return fh_obj - (was.xp - was.hits * cfg.hit_cost) + slack
+    return None
 
 
 def _gain(chip: str, plan: Plan, base_plan: Plan, t: int, cfg: PlannerConfig) -> float:
@@ -179,7 +219,10 @@ def _decide(base: PlanInput, baseline: Scenario, scenarios: list[Scenario],
     for chip, (_, hi) in available.items():
         mine = [s for s in scenarios if s.chip == chip and s.ok]
         if not mine:
-            held[chip] = "no playable scenario in the horizon"
+            cut = [s for s in scenarios if s.chip == chip and s.screened]
+            held[chip] = (f"cannot reach the {cc.min_gain[chip]:.0f}-point threshold in the "
+                          f"horizon (at most {max(s.gain for s in cut):+.1f})" if cut
+                          else "no playable scenario in the horizon")  # fmt: skip
             continue
         must_use = hi <= horizon_end
         best = max(mine, key=lambda s: s.gain)

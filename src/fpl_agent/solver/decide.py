@@ -304,6 +304,7 @@ def decide(state: SquadState, proj: Projection, rules: Rules, names: dict[int, s
                 "held": cd.held, "play_now": cd.play_now,
                 "scenarios": [{"chip": s.chip, "gw": s.gw, "gain": round(s.gain, 2),
                                "win_share": round(s.win_share, 2), "ok": s.ok,
+                               "screened": s.screened,
                                "optimal": s.optimal,
                                "max_gain": None if s.max_gain is None else round(s.max_gain, 2)}
                               for s in cd.scenarios],

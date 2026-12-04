@@ -215,6 +215,48 @@ Brier and log loss). Points-level comparisons need `backtest`.
 * Limits: one season, one tuning/test split, minutes only (no points-level result), domestic
   cups missing, archive squad rows from the previous gameweek. The feature stays in shadow.
 
+## Model repairs from #59 (measured before and after)
+
+- Simulated lineups are legal: at most 10 starting outfielders and 5 substitutes.
+- The captain hands over to the vice on minutes only. A card without minutes still counts as
+  taking part for automatic substitutions, and card-only rows are scored.
+- The backtest compares the simulator with each baseline on the rows both predicted
+  (`backtest.paired_comparison`). A baseline that skips hard rows can no longer look better.
+- A break-even hand-transfer week teaches nothing.
+
+Real 2025/26 data, GW16–30, 400 samples, identical 11,996 player rows:
+
+| | Before | After |
+|---|---|---|
+| MAE | 0.9484 | 0.9263 |
+| RMSE | 1.8756 | 1.8749 |
+| Mean forecast (actual 1.135) | 1.116 | 1.079 |
+
+MAE fell by 0.022 ± 0.001 per gameweek (15 gameweeks), RMSE did not change, and the forecasts
+moved slightly lower, so under-prediction grew a little. This is a historical backtest of one
+season, not a forward result. The simulator still beats both baselines at every position on
+common rows.
+
+## Minutes challenger: strictly forward test
+
+`model/challengers.py` holds a gradient-boosted minutes model (P(start), P(60+), P(cameo)) that
+has only been backtested. To test it without hindsight, every issued forecast is now joined by a
+`challenger-minutes` run made at the same cutoff from features of earlier gameweeks only
+(`issue_minutes`). It is registered with `pit.register_run`, so `pit.eligible_run` picks it only
+when it was made before the deadline. Once results are final, `minutes_forward` scores both on
+P(start) Brier on identical players (one fixture, recorded start), with the uncertainty taken
+over gameweeks. It is shadow only: nothing reads it to plan, a failure never blocks the issued
+forecast, and it stays in shadow until the learning gate's evidence policy is met.
+
+## Chip search screening
+
+Before simulating a chip scenario, the chip search computes an optimistic bound on its gain:
+for Triple Captain the best decayed captain expected points that week, for Free Hit a one-week
+unconstrained solve. A scenario whose bound cannot reach the threshold (with a 0.5-point slack)
+is skipped and marked `screened` in the report. Wildcard and Bench Boost are never screened. On
+three synthetic seeds it cut chip-search time by about 40% (for example 260 s to 141 s) with
+the same chip chosen every time; this is a speed result on synthetic data, not an accuracy claim.
+
 ## Commands
 
 | Command | What |

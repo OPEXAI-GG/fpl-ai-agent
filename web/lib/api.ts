@@ -301,7 +301,7 @@ export interface PlanStatus {
 
 export interface Session {
   entry_id: number | null;
-  prefs: { strategy: string; target_rank: number; timezone: string | null };
+  prefs: { strategy: string; target_rank: number; timezone: string | null; league_id?: number | null };
   team: { entry_id: number; team_name: string | null } | null;
 }
 
@@ -311,4 +311,34 @@ export interface Health {
   forecast: { key: string; gws: number[]; cutoff: string; created_at: number; build_seconds: number } | null;
   queue: { plan: number; forecast: number };
   sample_ready: boolean;
+}
+
+export interface Gain {
+  mean: number;
+  p10: number;
+  p90: number;
+  win: number;
+}
+
+export interface MoveCheck {
+  moves: { out: { id: number | null; name: string }; in: { id: number | null; name: string } }[];
+  plan_moves: { out: { id: number | null; name: string }; in: { id: number | null; name: string } }[];
+  hits: number;
+  this_week_xp: number;
+  horizon_points: number;
+  vs_roll: Gain;
+  vs_plan: Gain;
+  worlds: number;
+  gameweeks: number[];
+  notes: string[];
+  verdict: string;
+  free_transfers: number;
+  forecast: { key: string; cutoff: string | null };
+}
+
+export interface SquadAlerts {
+  available: boolean;
+  reason?: string;
+  hours?: number;
+  alerts: { severity: "high" | "medium" | "low"; player: { id: number; name: string | null }; role: string; what: string }[];
 }

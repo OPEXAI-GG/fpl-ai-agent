@@ -54,9 +54,14 @@ class LookupBody(BaseModel):
     query: str = Field(max_length=200)
 
 
+class CheckBody(BaseModel):
+    moves: str = Field(min_length=3, max_length=300)
+
+
 class PrefsBody(BaseModel):
     strategy: str | None = None
     target_rank: int | None = None
+    league_id: int | None = Field(default=None, ge=0, le=10**9)
     timezone: str | None = Field(default=None, max_length=64)
 
 
@@ -176,12 +181,16 @@ def create_app(settings: WebSettings | None = None, gateway: Gateway | None = No
         prefs: dict[str, Any] = {}
         if body.strategy is not None:
             if body.strategy not in planning.STRATEGIES:
-                raise _err(400, "invalid_strategy", "Choose points, balanced or rank.")
+                raise _err(400, "invalid_strategy", "Choose points, balanced, rank or league.")
             prefs["strategy"] = body.strategy
         if body.target_rank is not None:
             if body.target_rank not in planning.TARGETS:
                 raise _err(400, "invalid_target", "Choose a target of 10k, 100k or 1M.")
             prefs["target_rank"] = body.target_rank
+        if body.league_id is not None:
+            prefs["league_id"] = body.league_id or None  # 0 clears it
+        if body.strategy == "league" and not (body.league_id or s["prefs"].get("league_id")):
+            raise _err(400, "invalid_league", "Enter your mini-league's ID first.")
         if body.timezone is not None:
             try:
                 ZoneInfo(body.timezone)
@@ -263,6 +272,45 @@ def create_app(settings: WebSettings | None = None, gateway: Gateway | None = No
         st = load_state(e)
         out = svc.plan_status_for(e, st, s["prefs"])
         return out or {"status": "none", "result": None, "job": None}
+
+    @app.post("/api/entries/{entry}/check")
+    def check_move(entry: str, body: CheckBody, s: Sess) -> dict:
+        """Price the moves the visitor typed against rolling and the plan (seconds, no queue)."""
+        from fpl_agent.solver.whatif import MoveError
+        from fpl_agent.web import checks
+
+        if not svc.store.hit(f"check:{s['id']}", svc.settings.checks_per_session_hour, 3600):
+            raise _err(429, "rate_limited", "You've checked many moves this hour. Try later.")
+        e = entry_param(entry)
+        st = load_state(e)
+        try:
+            _, shared = svc.forecast_for(st.gw)
+        except NoData as exc:
+            raise _err(503, "no_data", str(exc)) from exc
+        if shared is None:
+            raise _err(503, "no_forecast", "This week's forecast is still being prepared. Open "
+                       "the plan first, then check your move.")  # fmt: skip
+        try:
+            return checks.check(shared, st, svc.rules, body.moves)
+        except (MoveError, checks.MovesError) as exc:
+            raise _err(400, "invalid_moves", str(exc)) from exc
+
+    @app.get("/api/entries/{entry}/alerts")
+    def squad_alerts(entry: str, s: Sess) -> dict:
+        """FPL flag and price changes for this team's players over the last two days."""
+        from fpl_agent.web import checks
+
+        e = entry_param(entry)
+        st = load_state(e)
+        try:
+            rev = svc.revision()
+        except NoData as exc:
+            raise _err(503, "no_data", str(exc)) from exc
+        db = rev.open()
+        try:
+            return checks.squad_alerts(db, st, svc.settings.season)
+        finally:
+            db.close()
 
     @app.get("/api/jobs/{job_id}")
     def job(job_id: str, s: Sess) -> dict:

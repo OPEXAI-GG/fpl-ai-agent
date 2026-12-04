@@ -92,3 +92,47 @@ def test_verdicts_follow_the_evidence_policy():
     assert "higher by more than" in ch.verdict(ch.Block(0.5, 0.1, 6, [0] * 6), "x")
     assert ch.verdict(ch.Block(-0.1, 0.1, 6, [0] * 6), "x") == "no difference established"
     assert ch.verdict(ch.Block(None, None, 0, []), "x").startswith("insufficient")
+
+
+def test_the_minutes_challenger_is_issued_before_the_deadline_and_scored_forward():
+    import json
+    from datetime import datetime, timedelta
+
+    import pandas as pd
+
+    from fpl_agent import pit
+    from fpl_agent.model import challengers as chal
+
+    w = build_world(n_teams=8, seasons=(2023, 2024), seed=12)
+    db = w.db
+    gw = 12
+    held = db.query("SELECT * FROM fpl_points_gw WHERE season = 2024 AND gw >= ?", [gw])
+    db.con.execute("DELETE FROM fpl_points_gw WHERE season = 2024 AND gw >= ?", [gw])
+    rows = chal.pending_fixture_rows(db, 2024, gw)
+    assert not rows.empty and (rows["fixture_id"] < 0).all() and rows["minutes"].isna().all()
+    pr = chal.predict_minutes(db, 2024, gw, train_seasons=[2023])
+    assert len(pr) and pr["p_start"].between(0, 1).all()
+    assert (pr["p_60"] <= pr["p_start"] + 1e-9).all()
+    deadline = datetime(2030, 1, 5, 11, 0)
+    db.upsert("fpl_events", pd.DataFrame([{"season": 2024, "gw": gw, "deadline_time": deadline,
+                                           "finished": True, "data_checked": True,
+                                           "observed_at": deadline}]))  # fmt: skip
+    made = deadline - timedelta(hours=3)
+    from datetime import UTC
+
+    # the issue cycle passes an aware time (a real run failed here on comparing it with the
+    # stored naive deadline); the run is stored in naive UTC like every other run
+    rid = chal.issue_minutes(db, 2024, gw, made.replace(tzinfo=UTC), None,
+                             train_seasons=[2023])  # fmt: skip
+    assert rid and pit.eligible_run(db, 2024, gw, variant=chal.VARIANT).run_id == rid
+    assert chal.minutes_forward(db, 2024, [gw])["status"] == "waiting"  # no simulator run yet
+    db.append("projections", pd.DataFrame({
+        "run_id": "sim", "model": "sim-v1", "created_at": made, "season": 2024, "gw": gw,
+        "player_id": pr["player_id"], "xpts": 2.0, "variant": "issued",
+        "detail": [json.dumps({"p_start": 0.5})] * len(pr)}))  # fmt: skip
+    pit.register_run(db, "sim", 2024, [gw], made, made, variant="issued")
+    assert chal.minutes_forward(db, 2024, [gw])["status"] == "waiting"  # results not back yet
+    db.append("fpl_points_gw", held[held["gw"] == gw])
+    out = chal.minutes_forward(db, 2024, [gw])
+    assert out["status"] == "shadow" and out["weeks"] == 1 and out["rows"] > 0
+    assert out["brier_simulator"] is not None and "Strictly forward" in out["summary"]

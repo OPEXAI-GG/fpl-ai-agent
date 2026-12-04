@@ -84,15 +84,45 @@ def _stat(js: str | None, key: str) -> float | None:
         return None
 
 
-def player_weeks(db: FootballDB, seasons: list[int]) -> pd.DataFrame:
+def pending_fixture_rows(db: FootballDB, season: int, gw: int) -> pd.DataFrame:
+    """Fixture rows for a gameweek not yet played, shaped like `fpl_points_gw` with every outcome
+    missing, one per player of the gameweek's pre-deadline snapshot and fixture of his club. The
+    fixture id is the negated canonical match id, so it never collides with FPL's own ids."""
+    from fpl_agent.model.project import fixtures_for
+
+    fx = fixtures_for(db, season, [gw])
+    snap = db.query(
+        "SELECT DISTINCT player_id, team_id FROM fpl_players_gw WHERE season = ? AND gw = ? "
+        "AND player_id IS NOT NULL", [season, gw])  # fmt: skip
+    if fx.empty or snap.empty:
+        return pd.DataFrame()
+    cols = ["match_id", "team_id", "kickoff"]
+    long = pd.concat([fx.rename(columns={side: "team_id"})[cols] for side in ("home", "away")])
+    rows = snap.merge(long, on="team_id")
+    return pd.DataFrame({
+        "season": season, "gw": gw, "player_id": rows["player_id"],
+        "fixture_id": -rows["match_id"].astype("int64"), "minutes": np.nan,
+        "total_points": np.nan, "bonus": np.nan, "bps": np.nan, "stats": None,
+        "kickoff": rows["kickoff"],
+    })  # fmt: skip
+
+
+def player_weeks(db: FootballDB, seasons: list[int],
+                 pending: tuple[int, int] | None = None) -> pd.DataFrame:  # fmt: skip
     """One row per player and gameweek with a fixture: outcome, pre-gameweek state and every
-    feature, all features from strictly earlier gameweeks."""
+    feature, all features from strictly earlier gameweeks. `pending` (season, gw) adds that
+    unplayed gameweek's rows, outcomes missing, so a challenger can forecast it before the
+    deadline from exactly the features it would have been scored on."""
     marks = ",".join("?" for _ in seasons)
     raw = db.query(
         f"SELECT season, gw, player_id, fixture_id, minutes, total_points, bonus, bps, stats, "
         f"kickoff FROM fpl_points_gw WHERE season IN ({marks}) AND player_id IS NOT NULL",
         list(seasons),
     )
+    if pending is not None:
+        extra = pending_fixture_rows(db, *pending)
+        if not extra.empty:
+            raw = pd.concat([raw, extra[raw.columns]], ignore_index=True)
     for k in ("starts", "expected_goals", "expected_assists", "expected_goals_conceded", "xP"):
         raw[k] = [_stat(s, k) for s in raw["stats"]]
     raw = raw.drop(columns=["stats"])
@@ -665,6 +695,105 @@ def forward_replay(
     }
 
 
+# ---- strictly forward: the minutes challenger issued before the deadline ----------------------
+TRAIN_SEASONS = [2022, 2023, 2024, 2025]
+VARIANT = "challenger-minutes"
+
+
+def predict_minutes(db: FootballDB, season: int, gw: int,
+                    train_seasons: list[int] | None = None) -> pd.DataFrame:  # fmt: skip
+    """The minutes challenger's probabilities for an unplayed gameweek, fitted on every finished
+    gameweek before it. Columns: player_id, p_start, p_60, p_cameo."""
+    seasons = sorted({*(train_seasons or TRAIN_SEASONS), season})
+    pw = player_weeks(db, seasons, pending=(season, gw))
+    cols = ARMS["all features"]
+    cur = pw[(pw["season"] == season) & (pw["gw"] == gw)]
+    hist = pw[(pw["season"] < season) | ((pw["season"] == season) & (pw["gw"] < gw))]
+    if cur.empty or hist["outcome"].notna().sum() < 500:
+        return pd.DataFrame(columns=["player_id", "p_start", "p_60", "p_cameo"])
+    m = fit_minutes(hist, cols)
+    p = class_probs(m, cur, cols)
+    return pd.DataFrame({"player_id": cur["player_id"].astype(int).to_numpy(),
+                         "p_start": p[:, 2] + p[:, 3], "p_60": p[:, 3],
+                         "p_cameo": p[:, 1]})  # fmt: skip
+
+
+def issue_minutes(db: FootballDB, season: int, gw: int, created_at, parent_run_id: str | None,
+                  train_seasons: list[int] | None = None) -> str | None:  # fmt: skip
+    """Store the challenger's P(start) for `gw` as a registered `challenger-minutes` run beside
+    the issued forecast, made at the same cutoff, so its forward score is strictly pre-deadline.
+    Shadow only: nothing reads it to plan. Returns the run id, or None when it cannot be made."""
+    import uuid
+
+    from fpl_agent import pit
+
+    created_at = pit.utc(created_at)  # the issue cycle passes an aware time; storage is naive UTC
+    pr = predict_minutes(db, season, gw, train_seasons)
+    if pr.empty:
+        return None
+    run_id = uuid.uuid4().hex[:12]
+    db.append("projections", pd.DataFrame({
+        "run_id": run_id, "model": "minutes-gbm-v1", "created_at": created_at, "season": season,
+        "gw": gw, "player_id": pr["player_id"], "xpts": np.nan,
+        "detail": [json.dumps({"p_start": round(float(a), 4), "p_60": round(float(b), 4),
+                               "p_cameo": round(float(c), 4)})
+                   for a, b, c in zip(pr["p_start"], pr["p_60"], pr["p_cameo"], strict=True)],
+        "variant": VARIANT,
+    }))  # fmt: skip
+    pit.register_run(db, run_id, season, [gw], created_at, created_at, variant=VARIANT,
+                     parent_run_id=parent_run_id, model="minutes-gbm-v1",
+                     flags={"role": "shadow challenger",
+                            "features": ARMS["all features"]})  # fmt: skip
+    return run_id
+
+
+def minutes_forward(db: FootballDB, season: int, gws: list[int]) -> dict[str, Any]:
+    """P(start) Brier of the simulator's issued forecast against the challenger run issued beside
+    it, both chosen by `pit.eligible_run` (made before the deadline), on identical players with
+    one fixture and a recorded start. Uncertainty over gameweeks."""
+    from fpl_agent import pit
+
+    frames = []
+    for gw in gws:
+        sim = pit.eligible_run(db, season, gw, variant="issued")
+        ch = pit.eligible_run(db, season, gw, variant=VARIANT)
+        if not (sim.found and ch.found):
+            continue
+        a = pit.run_projection(db, sim.run_id, season, gw)
+        b = pit.run_projection(db, ch.run_id, season, gw)
+        if a.empty or b.empty:
+            continue
+        get = lambda d: [json.loads(x).get("p_start") if x else None for x in d["detail"]]  # noqa: E731
+        a = a.assign(sim=get(a))[["player_id", "sim"]]
+        b = b.assign(chal=get(b))[["player_id", "chal"]]
+        y = db.query(
+            "SELECT player_id, count(*) AS n, sum(minutes) AS minutes, "
+            "sum(CAST(json_extract(stats, '$.starts') AS DOUBLE)) AS starts FROM fpl_points_gw "
+            "WHERE season = ? AND gw = ? AND player_id IS NOT NULL GROUP BY player_id",
+            [season, gw])  # fmt: skip
+        y = y[(y["n"] == 1) & y["starts"].notna()]
+        m = a.merge(b, on="player_id").merge(y, on="player_id").dropna(subset=["sim", "chal"])
+        if not m.empty:
+            frames.append(m.assign(season=season, gw=gw, ys=(m["starts"] > 0).astype(float)))
+    if not frames:
+        return {"name": "minutes-forward", "status": "waiting",
+                "summary": "No gameweek has both an issued forecast and a challenger run made "
+                "before its deadline, with final results, yet.", "weeks": 0}  # fmt: skip
+    df = pd.concat(frames, ignore_index=True)
+    df["y"] = df["ys"]
+    sq = lambda p, yy: (p - yy) ** 2  # noqa: E731
+    b = block(df, "chal", "sim", sq)
+    return {
+        "name": "minutes-forward", "status": "shadow", "weeks": b.weeks, "rows": int(len(df)),
+        "brier_simulator": _r(float(((df["sim"] - df["y"]) ** 2).mean())),
+        "brier_challenger": _r(float(((df["chal"] - df["y"]) ** 2).mean())),
+        "difference": b.row(), "verdict": verdict(b, "challenger Brier"),
+        "summary": f"Strictly forward over {b.weeks} gameweek(s): challenger minus simulator "
+        f"P(start) Brier {b.mean:+.4f}" + (f" ± {b.se:.4f}" if b.se else "") + ".",
+        "decision": "stays in shadow until the learning gate's evidence policy is met",
+    }  # fmt: skip
+
+
 def run_all(db: FootballDB, season: int, gws: list[int]) -> list[dict[str, Any]]:
     """Every challenger report. Splits are chronological and fixed in advance: train 2022-23,
     tune 2024, test 2025 for the backtests; the forward replay refits before each gameweek."""
@@ -673,6 +802,7 @@ def run_all(db: FootballDB, season: int, gws: list[int]) -> list[dict[str, Any]]
         points_backtest(pw, [2022, 2023], 2024, 2025),
         minutes_backtest(pw, [2022, 2023], 2024, 2025),
         forward_replay(db, pw, season, gws, [2022, 2023, 2024, 2025]),
+        minutes_forward(db, season, gws),
     ]
     for r in out:
         r["generated_at"] = time.time()
@@ -699,6 +829,9 @@ __all__ = [
     "points_backtest",
     "minutes_backtest",
     "forward_replay",
+    "predict_minutes",
+    "issue_minutes",
+    "minutes_forward",
     "block",
     "verdict",
     "baseline_probs",

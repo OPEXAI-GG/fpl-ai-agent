@@ -110,6 +110,19 @@ of other managers' ownership changes.
 | Points | No ownership protection and no rank risk. |
 | Balanced | Popular players are kept unless unavailable, plus the agent's rank-risk term. |
 | Rank | Balanced, plus chasing a target rank via `rank_target.chase`. If the standings can't be read, it falls back to balanced and says so. |
+| Mini-league | Ownership and effective ownership come from the public squads of the top 50 rivals in one classic league (`data/league.py`), instead of the top-10k sample. While you trail the leader, the captain is the least-captained option among them within a small margin; when you lead, it plays safe against second place. If the league can't be read, it falls back to balanced and says so. Set the league ID in Settings. |
+
+**Check a move** (team overview). The visitor types transfers ("Palmer > Wirtz, Konsa > Hill")
+and `POST /api/entries/{entry}/check` prices them in seconds, outside the job queue
+(`solver/whatif.py`): the horizon is solved three times on the same forecast (your moves forced
+into this week, rolling, and the plan's own choice) and all three are scored in the same 400
+simulated worlds. The answer is the mean gain against rolling and against the plan, the 10th to
+90th percentile, and how often the move comes out ahead. No chip is played in the comparison.
+Each browser session can run 60 checks an hour (`WEB_CHECKS_PER_HOUR`).
+
+**Squad alerts** (team overview). `GET /api/entries/{entry}/alerts` lists FPL flag, news and
+price changes over the last 48 hours for the team's players, from the stored FPL observations.
+The banner is hidden when there are none or when fewer than two observations exist.
 
 **What public data cannot tell.** The public data shows the squad and bank at the last
 deadline. It does not show transfers made since then (they are public only after the next
@@ -187,5 +200,8 @@ separately and labelled as such.
 - Free transfers, current-week transfers, bank and selling prices are estimates until FPL
   publishes the next deadline. The plan is computed for every plausible free-transfer count for
   that reason.
+- Check a move uses the squad as of the last deadline plus the estimated free transfers, like
+  the plan. Mini-league mode reads at most 50 rivals, the top of the standings; private squads
+  are skipped and counted.
 - This is a demo for one machine: the store is SQLite and the workers are local processes.
   There is no production deployment, billing or account system.

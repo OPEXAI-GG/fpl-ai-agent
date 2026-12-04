@@ -41,11 +41,12 @@ def projection_backtest(
     refit_every: int = 6,
     rules: Rules | None = None,
     overlays_for=None,
+    outage_from=None,
 ) -> pd.DataFrame:
     cfg = cfg or SimConfig(n=800)
     frame = features.player_gw_frame(db)
-    pm_all = features.detail_frame(db)
-    matches = strength.load_matches(db)
+    pm_all = features.detail_frame(db, outage_from)
+    matches = strength.load_matches(db, outage_from=outage_from)
     actual = actual_points(db, season).set_index(["player_id", "gw"])
     rules = rules or Rules.nearest(season)
     rows, model, fitted_at = [], None, None
@@ -117,15 +118,83 @@ def summarize(results: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def beats_baselines(summary: pd.DataFrame, metric: str = "rmse") -> dict[str, bool]:
-    """Per position: does the simulator beat each baseline on `metric` (lower is better)?"""
-    verdict = {}
-    for pos, g in summary.groupby("position"):
-        sim = g[g.predictor == "sim"]
-        if sim.empty:
-            continue
+def _error(pred: pd.Series, actual: pd.Series, metric: str) -> float:
+    err = pred - actual
+    if metric == "mae":
+        return float(err.abs().mean())
+    if metric == "rmse":
+        return float(np.sqrt((err**2).mean()))
+    raise ValueError(f"unknown metric {metric!r}")
+
+
+def paired_comparison(results: pd.DataFrame, metric: str = "rmse") -> pd.DataFrame:
+    """The simulator against each baseline on the rows both scored (same player and
+    gameweek), per position and overall, with how many rows each side had to drop: a predictor
+    that is missing on hard rows cannot look better by skipping them."""
+    out = []
+    for pos, g in [*results.groupby("position"), ("ALL", results)]:
         for base in ("last5", "fpl_xp"):
-            b = g[g.predictor == base]
-            if not b.empty:
-                verdict[f"{pos}:{base}"] = bool(sim[metric].iloc[0] < b[metric].iloc[0])
+            both = g.dropna(subset=["sim", base, "actual"])
+            out.append({"position": pos, "baseline": base, "n_common": len(both),
+                        "n_sim_only": int((g["sim"].notna() & g[base].isna()).sum()),
+                        "n_baseline_only": int((g["sim"].isna() & g[base].notna()).sum()),
+                        "metric": metric,
+                        "sim": _error(both["sim"], both["actual"], metric) if len(both) else None,
+                        "baseline_value": _error(both[base], both["actual"], metric)
+                        if len(both) else None})  # fmt: skip
+    return pd.DataFrame(out)
+
+
+def beats_baselines(
+    results: pd.DataFrame, metric: str = "rmse", min_rows: int = 20
+) -> dict[str, bool]:
+    """Per position: does the simulator beat each baseline on `metric` (lower is better),
+    judged only on the rows both predicted? Comparisons with fewer than `min_rows` common rows
+    are left out. Takes the per-row `results`, not `summarize`'s aggregates, which are computed
+    on different rows for each predictor."""
+    if "predictor" in results:
+        raise TypeError("beats_baselines needs the per-row results, not summarize()'s output")
+    verdict = {}
+    for r in paired_comparison(results, metric).itertuples():
+        if r.n_common >= min_rows:
+            verdict[f"{r.position}:{r.baseline}"] = bool(r.sim < r.baseline_value)
     return verdict
+
+
+def outage_ablation(db: FootballDB, season: int, gws: list[int], outage_from,
+                    cfg: SimConfig | None = None, refit_every: int = 6) -> dict:  # fmt: skip
+    """What losing FotMob and Understat costs: the same backtest twice with the same seed, once
+    on everything stored and once as if both sources had stopped on `outage_from` (FPL's own
+    match data standing in for the Premier League, other competitions stopping). Scored on the
+    identical player-gameweeks; uncertainty is a standard error over per-gameweek mean
+    differences (players in one gameweek share fixtures, so rows are not independent)."""
+    cfg = cfg or SimConfig(n=600)
+    full = projection_backtest(db, season, gws, cfg, refit_every)
+    cut = projection_backtest(db, season, gws, cfg, refit_every, outage_from=outage_from)
+    if full.empty or cut.empty:
+        return {"status": "unavailable", "reason": "no gameweeks could be back-tested"}
+    m = full.merge(cut[["player_id", "gw", "sim"]], on=["player_id", "gw"],
+                   suffixes=("_full", "_outage"))  # fmt: skip
+    m["d_abs"] = (m["sim_outage"] - m["actual"]).abs() - (m["sim_full"] - m["actual"]).abs()
+    m["d_sq"] = (m["sim_outage"] - m["actual"]) ** 2 - (m["sim_full"] - m["actual"]) ** 2
+    weekly = m.groupby("gw")[["d_abs", "d_sq"]].mean()
+    n = len(weekly)
+
+    def stat(col: str) -> dict:
+        mean = float(weekly[col].mean())
+        se = float(weekly[col].std(ddof=1) / np.sqrt(n)) if n > 1 else None
+        return {"mean": round(mean, 4), "se": None if se is None else round(se, 4)}
+
+    mae = {k: float((m[f"sim_{k}"] - m["actual"]).abs().mean()) for k in ("full", "outage")}
+    d = stat("d_abs")
+    worse = d["se"] is not None and d["mean"] > 2 * d["se"]
+    return {
+        "status": "ok", "season": season, "gameweeks": [int(g) for g in weekly.index],
+        "outage_from": str(outage_from), "rows": int(len(m)), "samples": cfg.n,
+        "mae_full": round(mae["full"], 4), "mae_outage": round(mae["outage"], 4),
+        "mae_difference": d, "squared_error_difference": stat("d_sq"),
+        "by_position": {p: round(float(g["d_abs"].mean()), 4)
+                        for p, g in m.groupby("position")},
+        "verdict": ("losing the sources costs accuracy (more than 2 SE)" if worse else
+                    "no accuracy loss established (within 2 SE)"),
+    }  # fmt: skip

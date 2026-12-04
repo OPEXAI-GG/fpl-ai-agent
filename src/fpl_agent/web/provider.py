@@ -127,6 +127,14 @@ class Gateway:
             lambda: self.client.league_standings_raw(314, page),
         )
 
+    def league_page(self, league_id: int, page: int) -> Fetched:
+        """A classic league's public standings page (mini-league mode)."""
+        return self._get(
+            f"standings:{int(league_id)}:{int(page)}",
+            "standings",
+            lambda: self.client.league_standings_raw(int(league_id), int(page)),
+        )
+
     def may_refresh(self, entry_id: int, session_id: str) -> bool:
         """One forced refresh per entry per REFRESH_EVERY seconds (and per session)."""
         return self.store.hit(f"refresh:{entry_id}", 1, REFRESH_EVERY) and self.store.hit(

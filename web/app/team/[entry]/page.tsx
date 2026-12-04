@@ -8,7 +8,9 @@ import { CHIP_NAMES, int, money, until } from "@/lib/format";
 import { useDashboard, useTimezone } from "@/lib/hooks";
 import { rememberEntry } from "@/lib/session";
 import { Pitch, flagOf, type PitchPlayer } from "@/components/Pitch";
+import { MoveCheck } from "@/components/MoveCheck";
 import { RankChart } from "@/components/RankChart";
+import { SquadAlerts } from "@/components/SquadAlerts";
 import { Button, ErrorState, FactLine, Freshness, Loading, Section, StatusChip, When } from "@/components/ui";
 
 const DIFF = ["", "bg-[#1f8a4c] text-white", "bg-[#7cc49a] text-ink", "bg-mist text-ink", "bg-[#f2a08f] text-ink", "bg-kit text-white"];
@@ -163,6 +165,8 @@ export default function TeamOverview() {
         </div>
       </dl>
 
+      <SquadAlerts entry={entry} />
+
       <div className="mt-6 flex flex-wrap items-center gap-3 rounded-[var(--radius-card)] border-2 border-pitch bg-info-soft p-4">
         <p className="flex-1">
           <strong>GW{d.gameweek.next} recommendation:</strong> roll or transfer, lineup, captain and chips, compared
@@ -240,6 +244,10 @@ export default function TeamOverview() {
           </Section>
         </div>
       </div>
+
+      <Section title="Check a move" id="check-h">
+        <MoveCheck entry={entry} />
+      </Section>
 
       <Section title="Upcoming fixtures" id="fx-h" aside={<span className="text-xs text-slate">FPL difficulty: green easier, red harder</span>}>
         <Fixtures d={d} />

@@ -85,6 +85,7 @@ def db_update(args: argparse.Namespace) -> int:
         players=args.players,
         player_limit=args.limit,
         export=Path(args.export) if args.export else None,
+        repairs=args.repairs,
     )
     db = FootballDB(args.db)
     if args.import_dir:
@@ -110,6 +111,7 @@ def backfill(args: argparse.Namespace) -> int:
         sources=tuple(s for s in args.sources.split(",") if s),
         export=Path(args.export) if args.export else None,
         max_minutes=args.max_minutes,
+        repairs=args.repairs,
     )
     db = FootballDB(args.db)
     if args.import_dir:
@@ -438,13 +440,25 @@ def backtest_cmd(args: argparse.Namespace) -> int:
 
     db = _open_db(args)
     gws = list(range(args.from_gw, args.to_gw + 1))
+    if args.outage_from:
+        from datetime import date
+        from pathlib import Path
+
+        out = backtest.outage_ablation(db, int(args.season), gws,
+                                       date.fromisoformat(args.outage_from),
+                                       SimConfig(n=args.samples))  # fmt: skip
+        print(json.dumps(out, indent=2))
+        if args.out:
+            Path(args.out).write_text(json.dumps(out, indent=2), encoding="utf-8")
+        return 0 if out["status"] == "ok" else 2
     res = backtest.projection_backtest(db, int(args.season), gws, SimConfig(n=args.samples))
     if res.empty:
         print("no gameweeks could be back-tested (not enough history in the database)")
         return 2
     summary = backtest.summarize(res)
     print(summary.round(3).to_string(index=False))
-    print(json.dumps(backtest.beats_baselines(summary), indent=2))
+    print(backtest.paired_comparison(res).round(3).to_string(index=False))
+    print(json.dumps(backtest.beats_baselines(res), indent=2))
     if args.out:
         res.to_csv(args.out, index=False)
     return 0
@@ -561,6 +575,80 @@ def _latest_points_gw(db, season: int) -> int:
     return int(row[0] or 0)
 
 
+def verify_export_cmd(args: argparse.Namespace) -> int:
+    """Check an export folder against its manifest; non-zero when it must not be published."""
+    from fpl_agent.db.database import missing_tables, verify_export
+
+    problems = verify_export(args.dir)
+    if args.complete and not problems:
+        # a fresh export must hold every declared table (empty ones too); only an older export
+        # being restored may lack tables added since
+        problems = [f"{n}: declared table not in the export" for n in missing_tables(args.dir)]
+    for p in problems:
+        print(f"export problem: {p}")
+    if not problems:
+        print(f"export {args.dir} is complete and matches its manifest")
+    return 1 if problems else 0
+
+
+def repair_undo_cmd(args: argparse.Namespace) -> int:
+    """Without an id: the journal of automatic repairs (read only). With one: undo that repair
+    exactly, or change nothing and exit 1 when the data changed since. A database without the
+    full declared schema is refused, so an undo never adds tables to the file."""
+    import duckdb
+
+    from fpl_agent.db.database import FootballDB
+    from fpl_agent.db.quality import RepairConflict, rollback_repair
+    from fpl_agent.db.schema import TABLES
+
+    try:
+        con = duckdb.connect(args.db, read_only=True)
+    except duckdb.Error as e:
+        print(f"not undone: cannot open {args.db}: {type(e).__name__}")
+        return 1
+    try:
+        sql = "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'main'"
+        have = {r[0] for r in con.execute(sql).fetchall()}
+        rows = []
+        if "repair_log" in have:
+            rows = con.execute(
+                "SELECT repair_id, table_name, action, count(*), any_value(reason), "
+                "max(rolled_back_at) FROM repair_log GROUP BY ALL ORDER BY ALL"
+            ).fetchall()
+    finally:
+        con.close()
+    if not args.repair_id:
+        for rid, table, action, n, why, back in rows:
+            state = f"rolled back {back}" if back else "active"
+            print(f"{rid}  {table} {action} {n}  ({why}; {state})")
+        if not rows:
+            print("no journalled repairs")
+        return 0
+    missing = sorted(set(TABLES) - have)
+    if missing:
+        print(f"not undone: {args.db} lacks declared tables {', '.join(missing)}")
+        return 1
+    db = FootballDB(args.db)
+    try:
+        restored = rollback_repair(db, args.repair_id)
+    except RepairConflict as e:
+        print(f"not undone: {e}")
+        return 1
+    finally:
+        db.close()
+    if not restored:
+        print(f"{args.repair_id} was already undone; nothing changed")
+        return 0
+    print(f"undone {args.repair_id}: restored {restored}")
+    return 0
+
+
+REPAIRS_HELP = (
+    "apply needed automatic repair/quarantine changes (journalled; see repair-undo). Off by "
+    "default: a needed change then blocks the run with exit 3, unapplied"
+)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="fpl-agent")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -586,6 +674,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--fotmob", default="", help="'all' or comma list of competition ids")
     d.add_argument("--fotmob-matches", type=int, default=60, help="match pages per competition")
     d.add_argument("--understat-leagues", default="EPL", help="comma list, e.g. EPL,La_liga")
+    d.add_argument("--repairs", action="store_true", help=REPAIRS_HELP)
     b = sub.add_parser("backfill", help="fill history from 2017/18 (resumable, bounded per run)")
     b.add_argument("--db", default="data_cache/football.duckdb")
     b.add_argument("--start", type=int, default=2017)
@@ -601,6 +690,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     b.add_argument("--export", default=None)
     b.add_argument("--import-dir", default=None)
+    b.add_argument("--repairs", action="store_true", help=REPAIRS_HELP)
     pl = sub.add_parser(
         "plan", help="weekly decision: transfers, chip, XI, captain (dry by default)"
     )
@@ -669,6 +759,8 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--to-gw", type=int, default=20)
     bt.add_argument("--samples", type=int, default=600)
     bt.add_argument("--out", default=None)
+    bt.add_argument("--outage-from", default=None,
+                    help="YYYY-MM-DD: compare with FotMob/Understat cut off then")  # fmt: skip
     rp = sub.add_parser("replay", help="run the agent through a past season, scored on real points")
     rp.add_argument("--db", default="data_cache/football.duckdb")
     rp.add_argument("--import-dir", default=None)
@@ -719,12 +811,33 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--to-gw", type=int, default=38)
     wf.add_argument("--refit-every", type=int, default=4)
     wf.add_argument("--out", default=None)
+    ve = sub.add_parser("verify-export", help="check an export folder against its manifest")
+    ve.add_argument("dir")
+    ve.add_argument(
+        "--complete",
+        action="store_true",
+        help="also require every declared table (used before publishing)",
+    )
+    ru = sub.add_parser(
+        "repair-undo", help="list journalled repairs, or undo one exactly (back up first)"
+    )
+    ru.add_argument("--db", default="data_cache/football.duckdb")
+    ru.add_argument("repair_id", nargs="?", help="omit to list the journal")
     from fpl_agent.web import cli as web_cli
 
     web_cli.add_parser(sub)
+    from fpl_agent import ops_cli
+
+    ops_cli.add_parsers(sub)
     args = parser.parse_args(argv)
+    if args.cmd == "verify-export":
+        return verify_export_cmd(args)
+    if args.cmd == "repair-undo":
+        return repair_undo_cmd(args)
     if args.cmd == "web":
         return web_cli.run(args)
+    if args.cmd in ops_cli.COMMANDS:
+        return ops_cli.run(args)
     settings = Settings.from_env()
     extra = {
         "features": features_cmd,

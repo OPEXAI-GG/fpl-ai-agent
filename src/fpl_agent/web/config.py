@@ -23,6 +23,7 @@ class WebSettings:
     max_queue: int = 20  # queued plan jobs before new ones are refused
     plans_per_session_hour: int = 12
     lookups_per_session_minute: int = 20
+    checks_per_session_hour: int = 60
     plan_budget_s: float = 900.0
     allow_admin: bool = False  # /api/admin/* (refresh, forecast) only when explicitly enabled
     # Stored screen reads and typed moves (`fpl-agent team`, `--moves`) to merge into the public
@@ -58,6 +59,7 @@ class WebSettings:
             max_queue=_int("WEB_MAX_QUEUE", d.max_queue),
             plans_per_session_hour=_int("WEB_PLANS_PER_HOUR", d.plans_per_session_hour),
             lookups_per_session_minute=_int("WEB_LOOKUPS_PER_MINUTE", d.lookups_per_session_minute),
+            checks_per_session_hour=_int("WEB_CHECKS_PER_HOUR", d.checks_per_session_hour),
             plan_budget_s=float(_int("WEB_PLAN_BUDGET_S", int(d.plan_budget_s))),
             allow_admin=os.environ.get("WEB_ALLOW_ADMIN", "").strip().lower() == "true",
             team_dir=Path(t) if (t := os.environ.get("WEB_TEAM_DIR", "").strip()) else None,

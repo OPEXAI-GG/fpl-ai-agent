@@ -52,10 +52,17 @@ class TeamRatings:
         )  # fmt: skip
 
 
-def load_matches(db: FootballDB, as_of: date | None = None, comps: tuple[str, ...] | None = None):
+# competitions whose results keep arriving without FotMob (FPL and football-data.co.uk)
+FPL_ERA_COMPS = ("ENG1", "ENG2")
+
+
+def load_matches(db: FootballDB, as_of: date | None = None, comps: tuple[str, ...] | None = None,
+                 outage_from: date | None = None):  # fmt: skip
     """Finished matches with goals and (where any source has it) xG, one row per match.
 
     xG is averaged over the sources that have it; goals come from the canonical match row.
+    `outage_from` simulates FotMob and Understat going dark on that date: later matches keep only
+    the English leagues the remaining sources cover, with FPL's own xG where it has one.
     """
     sql = """
         SELECT m.match_id, m.match_date, m.competition_id AS comp, coalesce(c.tier, 1) AS tier,
@@ -77,6 +84,11 @@ def load_matches(db: FootballDB, as_of: date | None = None, comps: tuple[str, ..
         params += list(comps)
     sql += " GROUP BY ALL ORDER BY m.match_date, comp, home_id, away_id, hg, ag"
     df = db.query(sql, params)
+    if outage_from is not None and not df.empty:
+        after = pd.to_datetime(df["match_date"]).dt.date >= outage_from
+        df = df[~after | df["comp"].isin(FPL_ERA_COMPS)].copy()
+        after = pd.to_datetime(df["match_date"]).dt.date >= outage_from
+        df.loc[after, ["hxg", "axg"]] = np.nan
     df = _fill_fpl_xg(db, df)
     df["match_date"] = pd.to_datetime(df["match_date"]).dt.date
     return df[MATCH_COLUMNS]
