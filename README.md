@@ -45,9 +45,22 @@ your team. Live execution is implemented but has only been tested against mock s
 | Website | Read-only demo: plan, check a move, squad alerts, mini-league mode |
 | Accounts and subscriptions | Planned |
 
-Performance evidence and its limitations are documented in [model validation](docs/intelligence.md)
-and the [runtime verification report](docs/validation-2026-11-04.md). Rank improvement is an
-objective, not a guaranteed outcome.
+## What the evidence shows so far
+
+Football is noisy and one season is a small sample. Each result below says what kind of evidence
+it is.
+
+| Claim | Kind of evidence | Result |
+| --- | --- | --- |
+| Points forecasts after the simulator repairs | Historical backtest, 2025/26 GW16–30, 11,996 identical player rows | MAE 0.948 → 0.926; RMSE unchanged (1.876 → 1.875); forecasts sit slightly below actual points |
+| Simulator against simple baselines | Historical backtest on common rows | Better at every position |
+| FPL data alone, without FotMob or Understat | Historical ablation, 2025/26 | No measurable loss (+0.0003 ± 0.0013 MAE) |
+| Workload (fixture congestion) feature | Historical walk-forward, 2025/26 | No established gain; stays in shadow |
+| Forecasts made before each deadline | Forward, hash-committed [track record](https://github.com/OPEXAI-GG/fpl-ai-agent/releases/tag/track-record) | Started in GW14 of 2026/27; too few gameweeks to judge yet |
+| Better FPL rank for a manager who follows the plans | Not established | An objective, not a demonstrated outcome |
+
+Details, cutoffs, and limitations are in [evaluation and learning](docs/intelligence.md) and the
+[runtime verification report](docs/validation-2026-11-04.md).
 
 ## Quick start
 
@@ -80,7 +93,8 @@ Follow the [first-plan guide](docs/usage.md#your-first-team-plan).
 | [Runtime verification](docs/validation-2026-11-04.md) | Dataset identity, observed results, and workflow evidence |
 | [Discord](docs/discord-bot.md) | Commands, setup, and deployment configuration |
 | [Website demo](docs/website.md) | Read-only site from a team ID: launch, architecture, and limits |
-| [Accounts and billing](docs/accounts-and-billing.md) | Sign-in and Stripe design carried over from #53 (not built yet) |
+| [Run it on your own PC](docs/local-website.md) | One command, or a Windows double-click launcher |
+| [Accounts and billing](docs/accounts-and-billing.md) | Sign-in and Stripe design (not built yet) |
 | [Contributing](CONTRIBUTING.md) | Development workflow, validation, and review expectations |
 | [Roadmap](ROADMAP.md) | Direction toward a customer-facing subscription product |
 
@@ -101,8 +115,24 @@ docs/              User, developer, and validation guides
 .github/           CI, automation, and contribution templates
 ```
 
+## Data sources
+
+The engine reads the public Fantasy Premier League API, historical FPL data from
+[vaastav/Fantasy-Premier-League](https://github.com/vaastav/Fantasy-Premier-League),
+results and odds from [football-data.co.uk](https://www.football-data.co.uk), and, when they are
+reachable, FotMob, Understat, and The Odds API (with your own key). Each source keeps its own
+terms; see [third-party notices](THIRD_PARTY_NOTICES.md).
+
+This project is not affiliated with or endorsed by the Premier League or Fantasy Premier League.
+Its output is information, not a guarantee of points or rank.
+
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the required checks and model-change evidence.
 Report reproducible problems with the [bug form](https://github.com/OPEXAI-GG/fpl-ai-agent/issues/new?template=bug_report.yml)
 or propose a user outcome with the [feature form](https://github.com/OPEXAI-GG/fpl-ai-agent/issues/new?template=feature_request.yml).
+
+## Security and license
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). See
+[LICENSE](LICENSE) for the terms that apply to this code.
