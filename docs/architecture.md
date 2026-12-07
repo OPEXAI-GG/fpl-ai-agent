@@ -54,4 +54,4 @@ Schema changes are additive and recorded in `schema_migrations`, so older databa
 
 * Positions `GKP/DEF/MID/FWD`; seasons are start years (2026 = 2026/27); money in tenths of £m.
 * Competition ids: `ENG1 ENG2 ENG3 ESP1 ITA1 GER1 FRA1 NED1 POR1 BEL1 SCO1 BRA1 UCL UEL UECL`.
-* Each source has recorded real responses under `tests/fixtures/` and a contract in `contracts.py`; a daily canary workflow checks the live sources still match.
+* Each source has recorded real responses under `tests/fixtures/` and a contract in `contracts.py`; a daily canary workflow checks the live sources still match. The FPL contracts and typed models are also tested against football-docs' independent field observations ([football-docs](football-docs.md)).

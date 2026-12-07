@@ -1,2 +1,4 @@
 # Windows launchers must keep CRLF line endings
 *.cmd text eol=crlf
+# Vendored third-party files are checked by SHA-256; never rewrite their line endings
+third_party/** -text

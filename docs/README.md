@@ -13,6 +13,8 @@
 
 - [Architecture](architecture.md): data, models, simulation, planning, and execution.
 - [Evaluation and learning](intelligence.md): cutoffs, shadow features, calibration, and rollback.
+- [football-docs](football-docs.md): third-party FPL API field reference that our contracts are
+  tested against, and provider docs for coding agents.
 - [2026/27 rules](../rules/2026_27.yaml): scoring and game rules as versioned data.
 
 ## Check the evidence

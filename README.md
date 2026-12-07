@@ -81,6 +81,7 @@ Follow the [first-plan guide](docs/usage.md#your-first-team-plan).
 | [Discord](docs/discord-bot.md) | Commands, setup, and deployment configuration |
 | [Website demo](docs/website.md) | Read-only site from a team ID: launch, architecture, and limits |
 | [Accounts and billing](docs/accounts-and-billing.md) | Sign-in and Stripe design carried over from #53 (not built yet) |
+| [football-docs](docs/football-docs.md) | Third-party FPL API field reference and provider docs for coding agents |
 | [Contributing](CONTRIBUTING.md) | Development workflow, validation, and review expectations |
 | [Roadmap](ROADMAP.md) | Direction toward a customer-facing subscription product |
 
@@ -97,9 +98,16 @@ rules/              Versioned FPL season rules
 tests/             Offline, contract, property, workflow, and end-to-end tests
 discord/           Discord worker and its tests
 scripts/           Data restore/publish and fixture utilities
+third_party/       Pinned third-party reference files, with licences and provenance
 docs/              User, developer, and validation guides
 .github/           CI, automation, and contribution templates
 ```
+
+## Acknowledgements
+
+The FPL API field reference in `third_party/football-docs/` and the provider docs in `.mcp.json`
+come from [football-docs](https://github.com/withqwerty/football-docs) by withqwerty and
+contributors, under the MIT License. See [docs/football-docs.md](docs/football-docs.md).
 
 ## Development
 
