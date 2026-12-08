@@ -37,7 +37,7 @@ BOOT = {
 
 
 def view(**kw):
-    base = dict(entry=8700026, gameweek=13, fetched_at=NOW, deadline_squad=[1, 2, 5],
+    base = dict(entry=1234567, gameweek=13, fetched_at=NOW, deadline_squad=[1, 2, 5],
                 deadline_lineup=None, squad=[1, 2, 5], buy={1: 48, 2: 96, 5: 150},
                 sell={1: 48, 2: 96, 5: 153}, bank=15, ft_estimate=2)  # fmt: skip
     return PublicView(**{**base, **kw})

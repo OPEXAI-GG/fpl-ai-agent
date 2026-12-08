@@ -7,7 +7,7 @@ never changes a team.
 ## Windows: one double-click
 
 1. Copy [`scripts/windows/Matchplan.cmd`](../scripts/windows/Matchplan.cmd) to your Desktop.
-   `ENTRY` at the top is the team it opens on (default 8700026); edit it with Notepad to change it.
+   `ENTRY` at the top is the team it opens on (empty by default, so it asks at each start); set it with Notepad to skip the question.
 2. Double-click it. On the first run it offers to install what is missing (Git and Node.js 22+
    with `winget`, `uv` from astral.sh; each asks Y/N first), downloads the program to
    `%LOCALAPPDATA%\Matchplan\fpl-ai-agent`, then downloads about 200 MB of football data. The
@@ -25,7 +25,7 @@ free-transfer counts, chips, XI, captain and the next weeks. It needs no Node.js
 services; it takes 5 to 15 minutes. On any OS:
 
 ```bash
-uv run fpl-agent web local --entry 8700026 --plan-only     # --no-chips for a quicker run
+uv run fpl-agent web local --entry <your team ID> --plan-only     # --no-chips for a quicker run
 ```
 
 **Transfers you already saved this gameweek.** FPL shows them publicly only after the deadline, so
@@ -42,7 +42,7 @@ Screen reads and corrections stored with `fpl-agent team` (in `data_cache/team/`
 ## Any OS: one command
 
 ```bash
-uv run fpl-agent web local --entry 8700026
+uv run fpl-agent web local --entry <your team ID>
 ```
 
 Options: `--no-refresh` (skip the data check), `--force-refresh` (download again), `--no-browser`,

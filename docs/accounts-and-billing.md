@@ -1,7 +1,7 @@
-# Accounts and billing: design carried over from PR #53
+# Accounts and billing: design record
 
 The website is the Matchplan stack: FastAPI with a SQLite store and workers, and a Next.js front
-end (see [website.md](website.md)). PR #53 built a separate site on a Cloudflare Worker and D1.
+end (see [website.md](website.md)). [PR #53](https://github.com/OPEXAI-GG/fpl-ai-agent/pull/53) built a separate site on a Cloudflare Worker and D1.
 That site is not kept. What follows is its sign-in and Stripe design, carried over so it can be
 built on Matchplan when accounts are added. **Nothing here is implemented yet.** It is a design
 record, not a feature.
@@ -63,4 +63,4 @@ The product is advice only. There is no FPL login, and no team is ever changed.
 
 Two website stacks would double the work. Matchplan already has the point-in-time forecast
 cache, the plan cache, the performance page, check a move, alerts and mini-league mode. The
-#53 branch remains in git history (`claude/project-thread-qio7g8`) for its code.
+code of #53 stays reachable from the closed pull request.

@@ -10,14 +10,16 @@ rem
 rem  It only reads public data. It never signs in to FPL and never changes your team.
 rem  Settings (edit with Notepad if you need to):
 rem ===========================================================================================
-set "ENTRY=8700026"
-set "BRANCH=claude/project-thread-3mqh6z"
+set "ENTRY="
+set "BRANCH=master"
 set "REPO=https://github.com/OPEXAI-GG/fpl-ai-agent"
 set "HOME_DIR=%LOCALAPPDATA%\Matchplan"
 set "APP=%HOME_DIR%\fpl-ai-agent"
 rem ===========================================================================================
 
 setlocal EnableExtensions
+if "%ENTRY%"=="" set /p "ENTRY=  Your FPL team ID (the number in your Points page URL): "
+if "%ENTRY%"=="" (echo  No team ID given. & pause & exit /b 1)
 set "PYTHONUTF8=1"
 title Matchplan
 if not exist "%HOME_DIR%" mkdir "%HOME_DIR%"
