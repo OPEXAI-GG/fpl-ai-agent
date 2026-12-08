@@ -2,7 +2,8 @@
 
 FPL numbers gameweeks by its own calendar (postponements, doubles), not by league matchday, and
 past seasons come from the vaastav archive with kickoff times but no link to the matches table.
-Matching on the exact kickoff time (both are UTC) labels almost every match; the rest keep their
+Matching on the exact kickoff time (both are UTC) labels almost every match; football-data rows,
+which carry a date and no kickoff, are matched on the home club and date. The rest keep their
 gameweek empty rather than a guess.
 """
 
@@ -26,8 +27,44 @@ def assign_gameweeks(db: FootballDB, comp: str = "ENG1") -> int:
         """,
         [comp],
     )
+    # Rows without a kickoff (football-data has dates only): the home club's FPL fixture on that
+    # date, through the club FPL listed each player under that gameweek. A date with fixtures in
+    # two gameweeks is left empty rather than guessed.
+    db.con.execute(
+        """
+        UPDATE matches SET matchday = k.gw, kickoff = coalesce(matches.kickoff, k.kickoff)
+        FROM (SELECT p.season, s.team_id, CAST(p.kickoff AS DATE) AS day,
+                     min(p.gw) AS gw, min(p.kickoff) AS kickoff
+              FROM fpl_points_gw p
+              JOIN (SELECT DISTINCT season, gw, player_id, team_id FROM fpl_players_gw
+                    WHERE team_id IS NOT NULL) s
+                ON s.season = p.season AND s.gw = p.gw AND s.player_id = p.player_id
+              WHERE p.kickoff IS NOT NULL
+              GROUP BY ALL HAVING count(DISTINCT p.gw) = 1 AND count(DISTINCT p.kickoff) = 1) k
+        WHERE matches.competition_id = ? AND matches.season = k.season
+          AND matches.home_team_id = k.team_id AND matches.match_date = k.day
+          AND matches.matchday IS NULL
+        """,
+        [comp],
+    )
     return db.con.execute(
         "SELECT count(*) FROM matches WHERE competition_id = ? AND matchday IS NOT NULL", [comp]
+    ).fetchone()[0]
+
+
+def gameweek_mismatches(db: FootballDB, comp: str = "ENG1") -> int:
+    """Matches labelled with a gameweek other than the one FPL played them in (a source's league
+    round, e.g. FotMob's, kept for a rearranged fixture). `assign_gameweeks` fills only empty
+    labels, so these stay until corrected and are reported by the quality checks."""
+    return db.con.execute(
+        """
+        SELECT count(*) FROM matches m
+        JOIN (SELECT season, kickoff, min(gw) AS gw FROM fpl_points_gw
+              WHERE kickoff IS NOT NULL GROUP BY season, kickoff) k
+          ON k.season = m.season AND k.kickoff = m.kickoff
+        WHERE m.competition_id = ? AND m.matchday <> k.gw
+        """,
+        [comp],
     ).fetchone()[0]
 
 

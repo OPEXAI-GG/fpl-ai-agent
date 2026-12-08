@@ -31,8 +31,13 @@ A pinned copy lives in `third_party/football-docs/`:
 - our recorded test fixture has no field that FPL has since dropped;
 - the copy matches its recorded SHA-256, so it cannot be edited by accident.
 
-`src/fpl_agent/data/football_docs.py` loads and verifies the copy. It is used by tests and the
-update script only; the daily canary still checks the live API with the same contracts.
+`src/fpl_agent/data/football_docs.py` loads and verifies the copy. Every data update
+(`fpl-agent db-update`, and the update inside `fpl-agent issue`) also compares the live
+bootstrap, fixtures and first event-live response with it and records the result as a
+`football-docs:<endpoint>` step in `source_attempts`. That step is informational: an observed field
+FPL has since dropped or retyped is written as a note, not a failure or an alert, because the
+contracts already stop a run when a field we read is missing. Notes mean the copy is due a refresh.
+The daily canary still checks the live API with the same contracts.
 
 ### Updating the copy
 

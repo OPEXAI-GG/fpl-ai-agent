@@ -196,3 +196,63 @@ def test_update_script_shows_the_diff_then_writes_a_verified_copy(tmp_path, monk
 def test_update_script_requires_a_full_commit_sha():
     with pytest.raises(SystemExit):
         _script().main(["main"])
+
+
+# ---- live responses against the reference (the data update's shape check) ---------------------
+def test_payload_fields_use_football_docs_notation():
+    got = fd.payload_fields({"elements": [{"id": 1, "news": None, "ok": True}], "n": 2.5})
+    assert got == {
+        "elements": {"array"}, "elements[]": {"object"}, "elements[].id": {"number"},
+        "elements[].news": {"null"}, "elements[].ok": {"boolean"}, "n": {"number"},
+    }  # fmt: skip
+    assert fd.payload_fields([{"a": [1]}])["[].a[]"] == {"number"}
+
+
+def test_live_drift_is_empty_for_a_response_built_from_the_observation():
+    for name in ("bootstrap-static", "fixtures", "event-12-live"):
+        assert fd.live_drift(OBS[name], skeleton(OBS[name])) == {
+            "added": [], "removed": [], "retyped": []}  # fmt: skip
+
+
+def test_live_drift_names_removed_retyped_and_added_fields():
+    obs = {"fields": {"elements": ["array"], "elements[]": ["object"],
+                      "elements[].id": ["number"], "elements[].cost": ["number"],
+                      "elements[].news": ["string", "null"], "events": ["array"],
+                      "events[]": ["object"], "events[].id": ["number"]}}  # fmt: skip
+    live = {"elements": [{"id": "7", "news": None, "extra": 1}], "events": []}
+    assert fd.live_drift(obs, live) == {
+        "added": ["elements[].extra"],
+        "removed": ["elements[].cost"],  # events[].id is not missing: the array was empty
+        "retyped": ["elements[].id"],
+    }
+
+
+def test_shape_check_notes_drift_without_failing_the_update():
+    from fpl_agent.health import HealthReport
+    from fpl_agent.pipeline import shape_check
+
+    report = HealthReport()
+    shape_check(report, "fixtures", skeleton(OBS["fixtures"]))
+    broken = skeleton(OBS["fixtures"])
+    del broken[0]["kickoff_time"]
+    shape_check(report, "fixtures", broken)
+    same, drifted = report.results
+    assert same.ok and same.error is None and same.rows == len(OBS["fixtures"]["fields"])
+    assert drifted.ok and not report.failed  # recorded, not alerted: the contracts are the gate
+    assert (
+        drifted.error.startswith("note: removed since 2026-") and "[].kickoff_time" in drifted.error
+    )
+
+
+def test_shape_check_of_a_damaged_copy_is_a_failed_optional_step(monkeypatch):
+    from fpl_agent.health import HealthReport
+    from fpl_agent.pipeline import shape_check
+
+    def broken(*_a, **_k):
+        raise fd.FootballDocsError("does not match the SHA-256")
+
+    monkeypatch.setattr(fd, "load_observations", broken)
+    report = HealthReport()
+    shape_check(report, "fixtures", [])
+    (r,) = report.results
+    assert not r.ok and not r.critical and "SHA-256" in r.error

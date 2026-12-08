@@ -76,3 +76,57 @@ def field_diff(
         if any(change.values()):
             out[name] = change
     return out
+
+
+# ---- live payloads against the pinned reference ------------------------------------------------
+_JSON_TYPE = ((bool, "boolean"), (int, "number"), (float, "number"), (str, "string"),
+              (dict, "object"), (list, "array"))  # fmt: skip
+
+
+def _type(value: Any) -> str:
+    if value is None:
+        return "null"
+    for kind, name in _JSON_TYPE:  # bool before int: True is an int in Python
+        if isinstance(value, kind):
+            return name
+    return type(value).__name__
+
+
+def payload_fields(payload: Any) -> dict[str, set[str]]:
+    """Field paths and JSON types of a response, in football-docs' notation
+    ('elements[].now_cost', '[].stats[].h[].element')."""
+    out: dict[str, set[str]] = {}
+
+    def walk(node: Any, path: str) -> None:
+        if path:
+            out.setdefault(path, set()).add(_type(node))
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, f"{path}.{key}" if path else str(key))
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, f"{path}[]")
+
+    walk(payload, "")
+    return out
+
+
+def _parent(path: str) -> str:
+    if path.endswith("[]"):
+        return path[:-2]
+    return path.rsplit(".", 1)[0] if "." in path else ""
+
+
+def live_drift(obs: dict[str, Any], payload: Any) -> dict[str, list[str]]:
+    """How a live response differs from a football-docs observation of the same endpoint.
+
+    removed: observed fields the response lacks although their container is present (an empty
+    array, and any field under it, is not counted: there was nothing to look at).
+    retyped: fields whose live type was never observed.
+    added: fields the observation does not list."""
+    ref, live = fields(obs), payload_fields(payload)
+    removed = [p for p in ref if p not in live and not p.endswith("[]")
+               and (_parent(p) == "" or _parent(p) in live)]  # fmt: skip
+    retyped = [p for p in ref.keys() & live.keys() if not live[p] <= ref[p]]
+    return {"added": sorted(live.keys() - ref.keys()), "removed": sorted(removed),
+            "retyped": sorted(retyped)}  # fmt: skip
