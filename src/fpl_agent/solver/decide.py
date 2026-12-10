@@ -15,7 +15,7 @@ from fpl_agent.data.entry import SquadState
 from fpl_agent.model.project import Projection
 from fpl_agent.rules import Rules
 from fpl_agent.solver import chips as chips_mod
-from fpl_agent.solver import rank_target
+from fpl_agent.solver import lineup, rank_target
 from fpl_agent.solver.inputs import MIN_CHANCE, build_candidates, prune, unstartable
 from fpl_agent.solver.planner import PlanInput, PlannerConfig, WeekPlan
 
@@ -49,6 +49,7 @@ class Decision:
     solve: str = "optimal"  # how the followed plan's solve ended
     comparison: list[dict[str, Any]] = field(default_factory=list)  # one row per transfer count
     comparison_note: str = ""  # why no comparison was made, when it was not
+    lineup_search: dict[str, Any] = field(default_factory=dict)  # what the lineup search tried
 
     @property
     def action(self) -> str:
@@ -345,6 +346,7 @@ def decide(state: SquadState, proj: Projection, rules: Rules, names: dict[int, s
         chosen, comparison = _compare_transfers(chosen, base, proj, rules, cfg, names, warnings,
                                                 checks, min_win, adaptive)  # fmt: skip
     wk = chosen.plan.first
+    searched = _search_lineup(wk, proj, rules, base.no_start)
     options: list[dict[str, Any]] = []
     if wk.chip != "3xc" and wk.xi and set(wk.xi) <= set(proj.player_ids):
         chase = chasing is not None and chasing.behind
@@ -366,6 +368,12 @@ def decide(state: SquadState, proj: Projection, rules: Rules, names: dict[int, s
             else:
                 warnings.append(f"{names.get(top[0], top[0])} ({own[top[0]]:.0f}% owned) is not "
                                 "captain: most of the field will captain him")  # fmt: skip
+    if searched:  # the vice who covers the chosen captain best, in the same worlds
+        mult = 3 if wk.chip == "3xc" else 2
+        args = (proj, wk.squad, wk.xi, wk.bench)
+        wk.vice, searched["vice_options"] = lineup.best_vice(*args, wk.captain, rules, mult=mult)
+        xp = lineup.simulated_points(*args, wk.captain, wk.vice, rules, mult=mult)
+        searched["xp_after"] = round(xp, 2)
     view = []
     if own and wk.squad:
         have = set(wk.squad)
@@ -396,12 +404,36 @@ def decide(state: SquadState, proj: Projection, rules: Rules, names: dict[int, s
         captain_options=options, field_view=view, checks=checks,
         objective=chosen.plan.objective,
         solve=chosen.plan.solve.describe() if chosen.plan.solve else "optimal",
-        comparison=comparison.rows() if comparison else [],
+        comparison=comparison.rows() if comparison else [], lineup_search=searched,
         comparison_note="" if comparison else (
             "wildcard active: the whole squad is re-planned" if state.wildcard_active else
             f"{state.already_transferred} transfer(s) already made: squad locked this week"
             if locked_all else "the plan plays a chip: the chip search weighed it instead"),
     )  # fmt: skip
+
+
+def _search_lineup(
+    wk: WeekPlan, proj: Projection, rules: Rules, avoid: frozenset[int]
+) -> dict[str, Any]:
+    """Replace the planner's XI and bench order with the best of every legal lineup scored in the
+    simulated worlds (`lineup.search`). Not in a Bench Boost week (all fifteen score) or when a
+    squad player has no forecast. Returns what was tried, for the report ({} when skipped)."""
+    if wk.chip == "bboost" or not wk.xi or not set(wk.squad) <= set(proj.player_ids):
+        return {}
+    mult = 3 if wk.chip == "3xc" else 2
+    keep_cap = wk.captain if wk.chip == "3xc" else None  # the chip search chose that armband
+    before = lineup.simulated_points(proj, wk.squad, wk.xi, wk.bench, wk.captain, wk.vice,
+                                     rules, mult=mult)  # fmt: skip
+    res = lineup.search(proj, wk.squad, rules, avoid=avoid, captain=keep_cap, mult=mult)
+    mean = dict(zip(proj.player_ids, proj.mean()[:, 0], strict=True))
+    changed = set(res.xi) != set(wk.xi) or res.bench != wk.bench
+    if changed:
+        wk.xp = float(wk.xp + sum(mean[p] for p in res.xi) - sum(mean[p] for p in wk.xi))
+        wk.xi, wk.bench = res.xi, res.bench
+        if keep_cap is None and wk.captain not in wk.xi:
+            wk.captain = res.captain
+    return {"lineups": res.lineups, "worlds": res.worlds, "planner_xp": round(before, 2),
+            "best_xp": round(res.xp, 2), "changed": changed, "top": res.ranked}  # fmt: skip
 
 
 def _bank_after(state: SquadState, wk: WeekPlan, cands) -> int:

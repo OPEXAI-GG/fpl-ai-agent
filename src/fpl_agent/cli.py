@@ -219,6 +219,7 @@ def plan(args: argparse.Namespace, settings: Settings) -> int:
         use_chips=not args.no_chips, samples=args.samples,
         out_dir=Path(args.out) if args.out else None, notify=args.notify,
         team_dir=Path(args.team_dir) if args.team_dir else None,
+        transfer_search=not args.no_transfer_search,
     )  # fmt: skip
     db = _open_db(args)
     res = run_weekly(db, settings, opts)
@@ -702,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--samples", type=int, default=1000)
     pl.add_argument("--force", action="store_true", help="ignore the deadline-window gate")
     pl.add_argument("--no-chips", action="store_true")
+    pl.add_argument("--no-transfer-search", action="store_true",
+                    help="skip screening every single and double transfer (faster)")  # fmt: skip
     pl.add_argument("--export", default=None, help="write the database as parquet here")
     pl.add_argument("--out", default=None, help="write gw<N>.md and gw<N>.json here")
     pl.add_argument("--notify", action="store_true", help="send the report to NOTIFY_WEBHOOK")

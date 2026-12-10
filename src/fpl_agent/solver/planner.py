@@ -46,7 +46,7 @@ class PlannerConfig:
     bank_value_per_tenth: float = 0.01  # ~0.1 point per £1m left in the bank
     max_free: int = 5
     club_limit: int = 3
-    time_limit: float = 60.0
+    time_limit: float = 300.0
     gap: float = 1e-3
     # rank risk: each week, minus risk_lambda x a player's points spread (sd) x how far your
     # multiplier on him (XI 1, captain 2) is from the field's effective ownership. Positive

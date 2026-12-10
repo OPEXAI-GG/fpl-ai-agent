@@ -48,6 +48,7 @@ class RunOptions:
     out_dir: Path | None = None
     notify: bool = False
     team_dir: Path | None = None  # stored screen reads and corrections (git-ignored)
+    transfer_search: bool = True  # screen every single and double transfer, check the best
 
 
 @dataclass
@@ -70,6 +71,20 @@ class RunResult:
 
 def _names(db: FootballDB) -> dict[int, str]:
     return dict(db.con.execute("SELECT player_id, name FROM players").fetchall())
+
+
+def lineup_lines(d: Decision, names: dict[int, str]) -> list[str]:
+    """What the exhaustive lineup search tried this week, for the report."""
+    ls = d.lineup_search
+    if not ls:
+        return []
+    moved = "changed the planner's lineup" if ls["changed"] else "kept the planner's lineup"
+    return [
+        f"lineup search: {ls['lineups']:,} legal lineups (every XI and bench order) and "
+        f"{ls.get('vice_options', 0)} vice-captains scored in {ls['worlds']:,} simulated "
+        f"worlds with auto-subs; {moved} ({ls['planner_xp']:.1f} -> "
+        f"{ls.get('xp_after', ls['best_xp']):.1f} expected points with your captain)"
+    ]
 
 
 def format_report(res: RunResult, mode: str) -> str:
@@ -274,6 +289,16 @@ def run_weekly(
             from fpl_agent.team.report import chip_solver_lines, comparison_lines
 
             res.sections = comparison_lines(d, names) + chip_solver_lines(d)
+        res.sections += lineup_lines(d, names)
+        locked = state.already_transferred and state.remaining_free_transfers is None
+        if opts.transfer_search and not state.wildcard_active and not locked:
+            from fpl_agent.solver import transfer_search
+
+            found = transfer_search.search(
+                state, proj, rules, cfg, names,
+                plan_moves=list(zip(d.transfers_out, d.transfers_in, strict=True)),
+            )  # fmt: skip
+            res.sections += transfer_search.report_lines(found, d.chip)
     except Exception as exc:  # noqa: BLE001
         log.exception("projection/decision failed")
         res.status, res.notes = (
