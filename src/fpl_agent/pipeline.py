@@ -32,7 +32,7 @@ from fpl_agent.db import (
     ingest_vaastav,
 )
 from fpl_agent.db.database import FootballDB
-from fpl_agent.db.gameweeks import assign_gameweeks
+from fpl_agent.db.gameweeks import assign_gameweeks, relabel_gameweeks
 from fpl_agent.db.quality import (
     Issue,
     blocked_writes,
@@ -240,9 +240,13 @@ def shape_check(report: HealthReport, name: str, payload) -> None:
 def label_gameweeks(db: FootballDB, report: HealthReport) -> None:
     """Give Premier League matches loaded without a gameweek (football-data rows when FotMob is
     unavailable) FPL's gameweek, from the kickoffs in `fpl_points_gw`. Only empty labels are
-    filled, so it changes no stored value; without it a rebuild from the sources that still work
-    has no historical gameweeks, and backtests silently skip every past season."""
+    filled here; without it a rebuild from the sources that still work
+    has no historical gameweeks, and backtests silently skip every past season.
+
+    Labels that differ from FPL's (a source's league round, e.g. FotMob's, for a rearranged
+    fixture) are then changed to FPL's gameweek, journalled (`repair-undo` restores them)."""
     guard(report, "step:gameweeks", lambda: assign_gameweeks(db))
+    guard(report, "step:gameweek-relabel", lambda: relabel_gameweeks(db))
 
 
 def _repair_step(db: FootballDB, report: HealthReport, apply: bool) -> list[Issue] | None:

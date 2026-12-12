@@ -6,8 +6,8 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from fpl_agent.db.database import FootballDB
-from fpl_agent.db.gameweeks import assign_gameweeks, gameweek_mismatches
-from fpl_agent.db.quality import run_checks
+from fpl_agent.db.gameweeks import assign_gameweeks, gameweek_mismatches, relabel_gameweeks
+from fpl_agent.db.quality import rollback_repair, run_checks
 from fpl_agent.health import HealthReport
 from fpl_agent.pipeline import label_gameweeks
 
@@ -66,14 +66,43 @@ def test_ambiguous_or_unknown_dates_stay_empty():
     assert matchday(db, 10) == (None, None) and matchday(db, 11) == (None, None)
 
 
-def test_existing_labels_are_not_changed_but_mismatches_are_reported():
+def test_mismatches_are_reported_then_relabelled_with_an_undo():
     db = FootballDB()
     ko = datetime(2025, 12, 3, 19, 30)
     match(db, 10, date(2025, 12, 3), kickoff=ko, matchday=14)  # a source's league round
+    match(db, 11, date(2025, 12, 6), kickoff=datetime(2025, 12, 6, 15), matchday=15, home=OTHER)
     played(db, 15, 100, HOME, ko)  # FPL's gameweek
-    label_gameweeks(db, report := HealthReport())
-    assert report.results[0].ok
-    assert matchday(db, 10) == (14, ko)
+    played(db, 15, 300, OTHER, datetime(2025, 12, 6, 15))
     assert gameweek_mismatches(db) == 1
     warn = [i for i in run_checks(db) if i.check == "gameweek_mismatch"]
     assert warn and warn[0].severity == "warn" and "1 Premier League" in warn[0].detail
+
+    label_gameweeks(db, report := HealthReport())
+    assert all(r.ok for r in report.results)
+    assert matchday(db, 10) == (15, ko) and matchday(db, 11)[0] == 15
+    assert gameweek_mismatches(db) == 0
+    assert not [i for i in run_checks(db) if i.check == "gameweek_mismatch"]
+    rid = db.con.execute("SELECT DISTINCT repair_id FROM repair_log").fetchall()
+    assert len(rid) == 1 and rid[0][0].startswith("gameweek-relabel:")
+
+    assert rollback_repair(db, rid[0][0]) == {"matches": 1}
+    assert matchday(db, 10) == (14, ko) and matchday(db, 11)[0] == 15
+
+
+def test_relabel_changes_nothing_when_labels_agree():
+    db = FootballDB()
+    ko = datetime(2025, 12, 3, 19, 30)
+    match(db, 10, date(2025, 12, 3), kickoff=ko, matchday=15)
+    played(db, 15, 100, HOME, ko)
+    assert relabel_gameweeks(db) == (0, None)
+    assert db.con.execute("SELECT count(*) FROM repair_log").fetchone()[0] == 0
+
+
+def test_a_kickoff_fpl_lists_in_two_gameweeks_is_not_relabelled():
+    db = FootballDB()
+    ko = datetime(2025, 12, 3, 19, 30)
+    match(db, 10, date(2025, 12, 3), kickoff=ko, matchday=14)
+    played(db, 15, 100, HOME, ko)
+    played(db, 16, 101, HOME, ko)
+    assert relabel_gameweeks(db) == (0, None)
+    assert matchday(db, 10) == (14, ko)

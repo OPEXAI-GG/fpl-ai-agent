@@ -4,7 +4,8 @@ FPL numbers gameweeks by its own calendar (postponements, doubles), not by leagu
 past seasons come from the vaastav archive with kickoff times but no link to the matches table.
 Matching on the exact kickoff time (both are UTC) labels almost every match; football-data rows,
 which carry a date and no kickoff, are matched on the home club and date. The rest keep their
-gameweek empty rather than a guess.
+gameweek empty rather than a guess. A label that differs from FPL's (a source's league round
+kept for a rearranged fixture) is changed to FPL's, journalled so it can be undone.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def assign_gameweeks(db: FootballDB, comp: str = "ENG1") -> int:
 def gameweek_mismatches(db: FootballDB, comp: str = "ENG1") -> int:
     """Matches labelled with a gameweek other than the one FPL played them in (a source's league
     round, e.g. FotMob's, kept for a rearranged fixture). `assign_gameweeks` fills only empty
-    labels, so these stay until corrected and are reported by the quality checks."""
+    labels; `relabel_gameweeks` corrects these, and the quality checks report any left."""
     return db.con.execute(
         """
         SELECT count(*) FROM matches m
@@ -66,6 +67,36 @@ def gameweek_mismatches(db: FootballDB, comp: str = "ENG1") -> int:
         """,
         [comp],
     ).fetchone()[0]
+
+
+def relabel_gameweeks(db: FootballDB, comp: str = "ENG1") -> tuple[int, str | None]:
+    """Give matches labelled with a gameweek other than FPL's (see `gameweek_mismatches`) FPL's
+    gameweek, matched on the exact kickoff. Every changed row is journalled, so
+    `fpl-agent repair-undo <id>` restores the old labels. Returns (matches relabelled, repair id
+    or None when nothing changed). A source that later stores its own round again is corrected
+    on the next run, with a new journal entry."""
+    from fpl_agent.db.quality import Journal  # quality imports this module
+
+    mismatch = """
+        SELECT m.match_id, k.gw FROM matches m
+        JOIN (SELECT season, kickoff, min(gw) AS gw FROM fpl_points_gw
+              WHERE kickoff IS NOT NULL GROUP BY season, kickoff
+              HAVING count(DISTINCT gw) = 1) k
+          ON k.season = m.season AND k.kickoff = m.kickoff
+        WHERE m.competition_id = ? AND m.matchday <> k.gw
+    """
+    rows = db.con.execute(mismatch, [comp]).fetchall()
+    if not rows:
+        return 0, None
+    ids = [r[0] for r in rows]
+    marks = ", ".join("?" for _ in ids)
+    j = Journal(db, "gameweek-relabel")
+    with db.transaction():
+        j.rewrite("matches", f"match_id IN ({marks})", ids, lambda: db.con.execute(
+            f"UPDATE matches SET matchday = k.gw FROM ({mismatch}) k "
+            "WHERE matches.match_id = k.match_id", [comp]),
+            "a source's league round, not the gameweek FPL played the fixture in")  # fmt: skip
+    return len(ids), j.repair_id
 
 
 def _utc(value: str) -> datetime:
