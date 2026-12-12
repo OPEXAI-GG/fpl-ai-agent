@@ -1,0 +1,18 @@
+{
+  "project": "football-docs",
+  "repository": "https://github.com/withqwerty/football-docs",
+  "author": "withqwerty and football-docs contributors",
+  "license": "MIT",
+  "license_source": "Declared in the upstream README ('## License: MIT') and package.json ('license': 'MIT'); upstream ships no LICENSE file at this commit.",
+  "commit": "47ebea1a371d2c951cb97834294702a55f4347a7",
+  "commit_date": "2026-12-01T11:32:00Z",
+  "package_version": "0.17.12",
+  "retrieved_at": "2026-12-07",
+  "files": {
+    "fpl-observations.json": {
+      "upstream_path": "data/fpl-observations.json",
+      "sha256": "81d64e4a64f378f4adda5e2761f1e9de5a808a4853af514a7efcf8c458518b59",
+      "content": "Dated field names and JSON types of public FPL API endpoints, observed by football-docs on 2026-11-30. Field shapes only: no player, manager or league values."
+    }
+  }
+}

@@ -257,6 +257,33 @@ is skipped and marked `screened` in the report. Wildcard and Bench Boost are nev
 three synthetic seeds it cut chip-search time by about 40% (for example 260 s to 141 s) with
 the same chip chosen every time; this is a speed result on synthetic data, not an accuracy claim.
 
+## Exhaustive search in every plan (December 2026)
+
+Every `fpl-agent plan` (and every website plan, which uses the same `decide`) now checks its
+choices exhaustively where that is possible, and proves them where it is not:
+
+- **Lineup.** Every legal starting XI of the squad with every bench order (3,300 for a 2-5-5-3
+  squad) is played out in 2,000 simulated worlds with FPL's auto-subs, and then every vice-captain
+  behind the chosen captain (`solver/lineup.py`). The best lineup replaces the planner's
+  bench-weighted choice. A Bench Boost week is left to the planner, because all fifteen score.
+  The captain is still chosen by the captain rule (haul chance, rank target, the field).
+- **Chips.** Each chip week is solved with up to 10 minutes per scenario and scored in 1,000
+  worlds. Before, the limit was 20 s and 300 worlds, which left Free Hit weeks unproven on a real
+  squad. On GW15 every Free Hit week from GW15 to GW19 was proven optimal in about a minute each.
+- **Transfers.** Every legal single and double transfer over all buyable players (no shortlist,
+  within the bank and the club limit) is screened by discounted best-XI value. The best five of each
+  are checked like "check my move" in 1,000 worlds (`solver/transfer_search.py`). The result goes
+  in the report. It does not override the plan, whose robustness gates still decide. A move that beats
+  the planner's own best, or a top player outside the planner's shortlist, is named.
+
+Every legal 15-player squad cannot be listed one by one (there are about 10^25). The planner and
+the Free Hit and Wildcard scenarios search all of them through the MILP and prove the choice
+best, within the bound that the report prints.
+
+On the real GW15 squad (4,000 samples, 4 cores) a plan took 10 minutes instead of 5. That run
+screened 2,030 single and 1,569,794 double transfers over 465 buyable players, and the decision
+did not change. `fpl-agent plan --no-transfer-search` skips the transfer search.
+
 ## Commands
 
 | Command | What |

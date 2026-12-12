@@ -46,10 +46,12 @@ MIN_WIN = {"wildcard": 0.70, "freehit": 0.55, "bboost": 0.55, "3xc": 0.50}
 @dataclass(frozen=True)
 class ChipConfig:
     hold_margin: float = 1.0  # a later week must beat now by this much to make us wait
-    n_worlds: int = 300
+    n_worlds: int = 1000
     min_gain: dict = field(default_factory=lambda: dict(MIN_GAIN))
     min_win: dict = field(default_factory=lambda: dict(MIN_WIN))
-    scenario_time_limit: float = 20.0
+    # long enough to prove each chip week optimal on a real squad (about a minute each in Dec
+    # 2026); a limit that stops the solve is still reported with its bound
+    scenario_time_limit: float = 600.0
     # skip a scenario whose proven upper bound cannot reach the chip's threshold (never for a
     # must-use chip); the decision is unchanged, only the solves that could not matter are saved
     screen: bool = True

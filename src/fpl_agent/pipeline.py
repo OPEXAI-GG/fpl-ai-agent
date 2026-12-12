@@ -9,6 +9,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -16,7 +17,7 @@ import httpx
 import pandas as pd
 
 from fpl_agent import contracts, notify
-from fpl_agent.data import leagues
+from fpl_agent.data import football_docs, leagues
 from fpl_agent.data.calendar import next_event
 from fpl_agent.data.fotmob import FotMobClient
 from fpl_agent.data.fpl_client import FPLClient
@@ -31,6 +32,7 @@ from fpl_agent.db import (
     ingest_vaastav,
 )
 from fpl_agent.db.database import FootballDB
+from fpl_agent.db.gameweeks import assign_gameweeks
 from fpl_agent.db.quality import (
     Issue,
     blocked_writes,
@@ -104,6 +106,7 @@ def run_update(
     raw = guard(report, "fpl:bootstrap", pull_bootstrap, critical=True)
     if raw is None:
         return _finish(db, report, [], CRITICAL_SOURCE_FAILED, opts, alert)
+    shape_check(report, "bootstrap-static", raw)
     nxt = next_event(Bootstrap.model_validate(raw))
     gw = nxt.id if nxt else 38
 
@@ -116,6 +119,7 @@ def run_update(
     def load_fixtures():
         fixtures = fpl.fixtures_raw()
         contracts.require(contracts.fpl_fixtures(fixtures), "fpl fixtures")
+        shape_check(report, "fixtures", fixtures)
         with db.transaction():
             return ingest_fpl.load_fixtures(db, fixtures, raw, season)
 
@@ -135,6 +139,8 @@ def run_update(
             def load_points(gw_id=ev["id"]):
                 live = fpl.live_raw(gw_id)
                 contracts.require(contracts.fpl_live(live), f"fpl live gw{gw_id}")
+                if not any(r.name == "football-docs:event-live" for r in report.results):
+                    shape_check(report, "event-live", live)
                 with db.transaction():
                     return ingest_fpl.load_live(db, live, season, gw_id)
 
@@ -196,9 +202,47 @@ def run_update(
                 lambda c=comp: fotmob_competition(db, ing, fm, c, season, opts.fotmob_matches),
             )
 
+    label_gameweeks(db, report)
     # 5. Quality gate. Errors mean the data must not be used or exported.
     issues, code = _quality_gate(db, report, fixed, opts.repairs)
     return _finish(db, report, issues, code, opts, alert)
+
+
+# football-docs observation used for each endpoint (the event-live one was recorded for GW12)
+_SHAPE_OBS = {"bootstrap-static": "bootstrap-static", "fixtures": "fixtures",
+              "event-live": "event-12-live"}  # fmt: skip
+
+
+def shape_check(report: HealthReport, name: str, payload) -> None:
+    """Compare a live FPL response with football-docs' pinned observation of that endpoint
+    (third_party/football-docs) and record the result as a step of the run, so it lands in
+    `source_attempts`. Informational: the contracts already stop a run when a field we read is
+    gone, so a difference here is noted (fields FPL dropped or retyped since the observation),
+    not failed or alerted on. Refresh the copy (docs/football-docs.md) when notes appear."""
+    start = datetime.now(UTC).replace(tzinfo=None)
+    try:
+        obs = football_docs.load_observations()[_SHAPE_OBS[name]]
+        drift = football_docs.live_drift(obs, payload)
+    except football_docs.FootballDocsError as exc:  # a damaged copy must not stop a data run
+        report.results.append(SourceResult(f"football-docs:{name}", False, error=str(exc)[:300],
+                                           started_at=start, finished_at=start))  # fmt: skip
+        return
+    note = "; ".join(f"{k} since {obs['observed_at'][:10]}: {', '.join(v[:6])}"
+                     + (f" (+{len(v) - 6})" if len(v) > 6 else "")
+                     for k in ("removed", "retyped") if (v := drift[k]))  # fmt: skip
+    end = datetime.now(UTC).replace(tzinfo=None)
+    report.results.append(SourceResult(f"football-docs:{name}", True,
+                                       rows=len(football_docs.fields(obs)),
+                                       error=f"note: {note}"[:300] if note else None,
+                                       started_at=start, finished_at=end))  # fmt: skip
+
+
+def label_gameweeks(db: FootballDB, report: HealthReport) -> None:
+    """Give Premier League matches loaded without a gameweek (football-data rows when FotMob is
+    unavailable) FPL's gameweek, from the kickoffs in `fpl_points_gw`. Only empty labels are
+    filled, so it changes no stored value; without it a rebuild from the sources that still work
+    has no historical gameweeks, and backtests silently skip every past season."""
+    guard(report, "step:gameweeks", lambda: assign_gameweeks(db))
 
 
 def _repair_step(db: FootballDB, report: HealthReport, apply: bool) -> list[Issue] | None:
@@ -410,6 +454,7 @@ def run_backfill(
         report.results.append(SourceResult(
             "time budget", True, error=f"stopped after {opts.max_minutes:.0f} min with "
             f"{len(stopped)} steps left (next: {stopped[0]}); the next run continues"))  # fmt: skip
+    label_gameweeks(db, report)
     issues, code = _quality_gate(db, report, fixed, opts.repairs)
     return _finish(db, report, issues, code, UpdateOptions(export=opts.export), alert, "backfill")
 

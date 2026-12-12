@@ -11,6 +11,7 @@ import duckdb
 
 from fpl_agent.data.leagues import REPEATING
 from fpl_agent.db.database import DISTINCT_CLUBS, FootballDB, now, team_key
+from fpl_agent.db.gameweeks import gameweek_mismatches
 from fpl_agent.rules import Rules, score
 
 VALID_STATUS = {"a", "d", "i", "n", "s", "u"}
@@ -137,6 +138,13 @@ def run_checks(db: FootballDB, rules: Rules | None = None) -> list[Issue]:
         severity = "error" if mismatched / finished > MAX_DISAGREEMENT else "warn"
         issues.append(Issue(severity, "score_disagreement",
                             f"{mismatched} matches where sources disagree ({_where(db)})"))  # fmt: skip
+
+    off = gameweek_mismatches(db)
+    if off:
+        issues.append(Issue("warn", "gameweek_mismatch",
+                            f"{off} Premier League matches labelled with a gameweek other than "
+                            "FPL's (a source's league round); backtests and features use the "
+                            "label"))  # fmt: skip
 
     # --- FPL points vs the rules engine ---------------------------------------------------
     issues += _points_consistency(db, rules or Rules.load(2026))
