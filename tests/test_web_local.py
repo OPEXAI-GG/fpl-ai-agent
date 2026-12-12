@@ -147,10 +147,10 @@ def test_the_local_command_is_wired_into_the_cli():
 
     parser = argparse.ArgumentParser()
     cli.add_parser(parser.add_subparsers(dest="cmd"))
-    args = parser.parse_args(["web", "local", "--entry", "8700026", "--no-refresh", "--no-browser"])
+    args = parser.parse_args(["web", "local", "--entry", "1234567", "--no-refresh", "--no-browser"])
     assert (args.action, args.entry, args.no_refresh, args.port, args.site_port) == (
         "local",
-        8700026,
+        1234567,
         True,
         8000,
         3000,
@@ -276,8 +276,8 @@ def test_plan_only_takes_typed_moves_from_the_launcher(tmp_path, monkeypatch):
         no_refresh = force_refresh = no_chips = no_browser = False
         moves = bank = free_transfers = None
 
-    assert local.run_plan_only(s, A(), 8700026) == 2  # stopped: nothing planned on a bad move
-    assert seen == {"entry": 8700026, "text": "Konsa > Hill, Palmer > Wirtz", "bank": "2.7",
+    assert local.run_plan_only(s, A(), 1234567) == 2  # stopped: nothing planned on a bad move
+    assert seen == {"entry": 1234567, "text": "Konsa > Hill, Palmer > Wirtz", "bank": "2.7",
                     "ftl": 0, "dir": s.source_db.parent / "team"}  # fmt: skip
     monkeypatch.setenv("FPL_FREE_TRANSFERS", "two")
-    assert local.run_plan_only(s, A(), 8700026) == 2
+    assert local.run_plan_only(s, A(), 1234567) == 2

@@ -13,3 +13,10 @@ data_cache/
 .coverage.*
 htmlcov/
 *.duckdb
+node_modules/
+.next/
+.playwright-mcp/
+artifacts/
+*.tar.zst
+.DS_Store
+Thumbs.db
